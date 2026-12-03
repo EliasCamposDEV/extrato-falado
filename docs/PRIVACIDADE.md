@@ -24,8 +24,8 @@ Não há cadastro de usuário, senha ou/login: a associação entre visitante e 
 | Lançamentos de CSV/OFX/PDF importados | Arquivo enviado pelo visitante | Descrições, estabelecimentos (`merchants`), saldos, datas e valores |
 | Identificadores de conta | Conteúdo do arquivo | 4 dígitos no OFX; números mais completos em alguns PDFs |
 | Dados de terceiros dentro das descrições | Arquivos importados | Nomes e CPFs de terceiros aparecem em descrições de Caixa, BB, PicPay e Santander |
-| Conexões de Open Finance (fora da demo, com agregador configurado) | Widget do agregador Pluggy | Id do item no agregador, nome/rótulo da conta, status e datas de criação e última sincronização, na tabela `of_items`. O id nunca volta pela API; a senha do banco é digitada dentro do widget e não passa por este app |
-| Extrato sincronizado de Open Finance | Agregador contratado pelo controlador | Mesmos campos da importação de arquivo (descrições, datas, valores, identificadores de conta), por conta, quando a pessoa pede para sincronizar |
+| Conexões de Open Finance (fora da demo, com agregador configurado) | Widget do agregador Pluggy | Id do item no agregador, rótulo da conta (banco, tipo e os quatro últimos dígitos), status e datas de criação e última sincronização, na tabela `of_items`. O id nunca volta pela API, nem nas mensagens de erro; a senha do banco é digitada dentro do widget e não passa por este app |
+| Extrato sincronizado de Open Finance | Agregador contratado pelo controlador | Mesmos campos da importação de arquivo (descrições, datas, valores, identificadores de conta), por conta, dos últimos 12 meses, quando a pessoa pede para sincronizar. Entra no mesmo conjunto compartilhado da instalação, sem isolamento por sessão |
 | Lançamentos manuais | Formulário da interface | Descrição, tags, categoria, valor e data |
 | Orçamentos, recorrências e overrides de categoria | Formulários da interface (fora da demo) | Regras criadas pelo usuário local |
 | Registro de consentimento | `POST /api/consent` | `privacy`, `over18`, `shareNotice`, `llm` (booleano) e timestamp, gravados na tabela `consents` |
@@ -85,7 +85,7 @@ O banner não coleta uma autorização específica e destacada para dado sensív
 
 - **Render (hospedagem):** a demo pública roda no Render, região de Oregon, Estados Unidos, no plano free. Isso é uma transferência internacional de dados pessoais (art. 33 da LGPD).
 - **Provedor de LLM opcional:** com `PLANNER=openai`, a pergunta sanitizada (até 300 caracteres) e a data de hoje podem ser enviados a um provedor externo compatível com a API OpenAI. O histórico da consulta não é enviado, e nenhum lançamento, descrição ou valor sai da máquina. O `.env.example` traz exemplos com Groq, Gemini e OpenRouter. O uso por visitante depende do campo `llm` do consentimento. Por padrão, sem chave de API, o planner é heurístico e roda offline. Nenhum valor agregado passa pelo modelo: o SQLite é quem produz os números.
-- **Agregador de Open Finance (fora da demo):** quando você conecta uma conta, o servidor emite um token de conexão para o widget da Pluggy e a senha do banco é digitada dentro do widget, que fala direto com o agregador; este app nunca recebe nem guarda a senha. O agregador devolve o id da conexão, os dados da conta e os lançamentos do período sincronizado. O token fica só na memória da página, e a Política de Segurança de Conteúdo do app libera apenas `cdn.pluggy.ai` (script), `connect.pluggy.ai` (widget) e `api.pluggy.ai` (API do agregador).
+- **Agregador de Open Finance (fora da demo):** quando você conecta uma conta, o servidor pede um token de conexão e abre o widget da Pluggy num iframe; a senha do banco é digitada ali dentro, e este app nunca a recebe nem a guarda. O agregador recebe o id da conexão, os ids das contas e o intervalo de datas pedido (últimos 12 meses), e devolve os dados da conta e os lançamentos desse período. O servidor também envia ao agregador o SHA-256 da sua sessão como identificador de usuário (`clientUserId`), nunca o valor do cookie. O token fica só na memória da página, não vai para `localStorage`, cookie ou URL, e as mensagens de erro não repetem o id da conexão. A Política de Segurança de Conteúdo libera apenas `cdn.pluggy.ai` (script), `connect.pluggy.ai` (widget) e `api.pluggy.ai` (API do agregador). O script do widget vem do CDN sem verificação de integridade (SRI): a CSP limita as origens, não o conteúdo do script.
 - **OCR:** `tesseract.js` processa PDFs-imagem localmente; o modelo de idioma é obtido no build da imagem Docker.
 - Fora os casos acima, não há outros compartilhamentos previstos, nem analytics/telemetria.
 
@@ -100,7 +100,7 @@ A transferência para os Estados Unidos é amparada, como base contratual previs
 | Cookie `extrato_sid` / `__Host-extrato_sid` | 30 dias |
 | Hash da sessão (`session_hash`, SHA-256 do cookie) | Enquanto a sessão estiver ativa, observado o prazo dos registros associados |
 | Dados importados (transações, saldos, overrides etc.), apenas em instâncias com importação aberta | Até a instância ser reciclada ou até `POST /api/reset`. O modo padrão `imported` apaga só transações importadas; o modo `all` cobre todas as tabelas |
-| Conexões de Open Finance (`of_items`: id do agregador, rótulo, status, datas) | 30 dias na demo, junto com a sessão; fora dela, até revogar na tela, `DELETE /api/me` ou `POST /api/reset` no modo `all` |
+| Conexões de Open Finance (`of_items`: id do agregador, rótulo, status, datas) | Até `DELETE /api/me`, `POST /api/reset` no modo `all` ou a purga de 30 dias; na demo não existem conexões (a rota responde `403`). Revogar na tela apaga a conexão no agregador e mantém a linha marcada como revogada até uma dessas exclusões |
 | Logs de eventos sem dados pessoais | Enquanto necessários à operação e à investigação de incidentes |
 
 Em uma instância com `EXTRATO_DB` sob `/data` e sem `DATA_PERSISTENT=true`, o campo `ephemeral` do `/api/health` indica que o banco é tratado como efêmero. Para apagar imediatamente os dados da sua sessão, use `DELETE /api/me`. Em instâncias onde a importação está disponível, `POST /api/reset` apaga o conteúdo compartilhado.
@@ -125,7 +125,7 @@ Na demo pública, os caminhos diretos são:
 
 | Direito | Como exercer |
 |---|---|
-| Acesso e portabilidade dos dados da sessão | `GET /api/me` (JSON com consentimento, manuais, recorrências e orçamentos da sessão; não existem dados importados nesse escopo) |
+| Acesso e portabilidade dos dados da sessão | `GET /api/me` (JSON com consentimento, manuais, recorrências, orçamentos e conexões de Open Finance da sessão, sem o id do agregador; não existem dados importados nesse escopo) |
 | Exclusão dos dados da sessão | `DELETE /api/me` |
 | Revogação do consentimento | `DELETE /api/consent` |
 | Exclusão de todo o conteúdo da instância | Solicitar ao controlador; `POST /api/reset` fica disponível fora da demo |
@@ -138,7 +138,7 @@ O atendimento é gratuito. Quando a solicitação não puder ser atendida de ime
 
 Medidas adotadas: SQL parametrizado (a pergunta nunca entra na string SQL), bloqueio de importação/edição na demo, redutor de CPF/e-mail/telefone/números longos mantido como defesa em profundidade, cookies `HttpOnly` com `Secure` em HTTPS e `SameSite=Lax`, hashing SHA-256 de cookies, limites de tamanho de corpo, verificações de `Content-Type`, `Origin` e `Host` na API local, cabeçalhos de segurança nas respostas, isolamento de lançamentos manuais por sessão e rate limit em memória na demo (30 consultas/min e 120 requisições/min por hash de sessão). Eventos sem dados pessoais são registrados em log.
 
-No Open Finance, o token de conexão vive só na memória da página (nunca em `localStorage`, cookie, URL ou log), a senha do banco é digitada dentro do widget do agregador, o id do item não é devolvido pela API e cada uma das rotas de conexão tem limite próprio por minuto.
+No Open Finance, o token de conexão vive só na memória da página (nunca em `localStorage`, cookie, URL ou log), a senha do banco é digitada dentro do widget do agregador, o id do item não é devolvido pela API nem pelas mensagens de erro e cada uma das rotas de conexão tem limite próprio por minuto. Ao agregador só vai o SHA-256 da sessão como identificador de usuário.
 
 Em `/api/health`, a demo pública omite contagens, contas e fontes, traz `publicDemo: true` e calcula `ephemeral` conforme a configuração do banco. Fora da demo, o endpoint conserva as informações de estado que a interface local usa.
 

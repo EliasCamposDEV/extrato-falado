@@ -70,7 +70,7 @@ Nenhum.
 ## Checks oficiais
 
 - `npm audit`: 0 vulnerabilidades.
-- `npm ci`: tentado novamente em 2026-12-03; falhou por bloqueio do sistema operacional (arquivo em uso), nao por erro de codigo ou dependencia. A instalacao existente foi usada para os demais checks.
+- `npm ci`: executado com sucesso em 2026-12-03 apos encerrar os processos locais que mantinham arquivos travados. 108 pacotes adicionados, 109 auditados, 0 vulnerabilidades.
 - `npm run typecheck`: limpo.
 - `npm run build`: sucesso.
 - `npm test`: 165/165 testes passando.

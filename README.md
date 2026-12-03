@@ -238,7 +238,7 @@ Para medir o planner LLM, copie `.env.example` para `.env`, defina `PLANNER=open
 
 - O planner heurístico ignora termo desconhecido: "gastei em outubro com foguete" responde o total de outubro. O planner LLM devolve `fora do escopo`. É o custo de rodar offline.
 - A categorização não é perfeita, então o detalhamento por categoria é aproximado. Pela interface dá para corrigir a categoria de um lançamento e aplicar ao estabelecimento.
-- A importação é manual (CSV, OFX, PDF). Sem Open Finance.
+- A importação é manual (CSV, OFX, PDF). O adaptador de Open Finance existe só na camada de ingestão (`src/ingest/openfinance.ts` + `importRows`): não há conexão com agregador, OAuth nem webhook, então ainda não dá para conectar um banco pela interface.
 - Transferências internas são detectadas por heurística (mesmo valor, sinais opostos, contas diferentes e estabelecimentos relacionados). Casos ambíguos ainda escapam.
 - "Média" usa valor absoluto.
 - Fatura de cartão é detectada pelo texto do arquivo (ou pelo campo `fatura`/`invoiceMonth`). Sem isso, o arquivo cai como extrato de conta e o mês da fatura não é preenchido. Vencimento sem ano cai no ano do extrato.

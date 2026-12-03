@@ -40,6 +40,9 @@ export function OpenFinance({ active, locked, onSynced }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
   const [receipt, setReceipt] = useState<OpenFinanceSyncResult | null>(null);
+  // conexao criada no agregador que o servidor ainda nao registrou: refazer o
+  // login do banco so para isso seria desperdicar o que ja deu certo
+  const [pendingItemId, setPendingItemId] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     setLoading(true);
@@ -66,8 +69,10 @@ export function OpenFinance({ active, locked, onSynced }: Props) {
     setError(null);
     try {
       const item = await registerOpenFinanceItem(itemId);
+      setPendingItemId(null);
       setItems((prev) => [item, ...prev.filter((existing) => existing.id !== item.id)]);
     } catch (registerError) {
+      setPendingItemId(itemId);
       setError(messageOf(registerError));
     } finally {
       setBusy(null);
@@ -146,6 +151,20 @@ export function OpenFinance({ active, locked, onSynced }: Props) {
       {error ? (
         <p className="section-note is-error" role="alert">
           {error}
+        </p>
+      ) : null}
+
+      {pendingItemId ? (
+        <p className="section-note">
+          A conexão foi criada no banco, mas o registro não terminou.{' '}
+          <button
+            type="button"
+            className="text-button"
+            disabled={busy !== null}
+            onClick={() => void register(pendingItemId)}
+          >
+            Tentar registrar de novo
+          </button>
         </p>
       ) : null}
 

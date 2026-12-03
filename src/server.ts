@@ -326,7 +326,9 @@ function openFinanceProvider(): OfProvider | null {
 }
 
 function openFinanceUnconfigured(): HttpError {
-  return new HttpError(501, 'Open Finance nao configurado (PLUGGY_CLIENT_ID/PLUGGY_CLIENT_SECRET)');
+  // mensagem de tela: sem nome de variavel de ambiente e com acento, ao
+  // contrario das mensagens internas de log
+  return new HttpError(501, 'Open Finance não está disponível: a conexão com o banco não foi configurada neste servidor.');
 }
 
 /** id da rota: `decodeURIComponent` de lixo lanca URIError e viraria 400 feio. */

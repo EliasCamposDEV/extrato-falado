@@ -1512,6 +1512,9 @@ test('open finance: demo responde 403 e instalacao sem credenciais responde 501'
     body: '{}',
   });
   assert.equal(unconfigured.status, 501);
+  // a mensagem vai para a tela: nada de nome de variavel de ambiente nela
+  assert.match(unconfigured.body.error, /não está disponível/);
+  assert.ok(!unconfigured.body.error.includes('PLUGGY'), unconfigured.body.error);
 
   // listar continua funcionando sem credenciais: so le o banco local
   const list = await callAt(OF_OFF_BASE, '/api/openfinance/items');

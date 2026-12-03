@@ -8,7 +8,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { openDb, insertTransactions, countTransactions, detectInternalTransfers, listBudgets, upsertBudget, deleteBudget } from '../src/db.ts';
 import { parseCsv } from '../src/ingest/csv.ts';
 import { parseOfx } from '../src/ingest/ofx.ts';
-import { parseBbText, parseCaixaText, parsePdfText, parsePicPayText, parseSantanderConsolidadoText, parseSantanderExtratoText } from '../src/ingest/pdf.ts';
+import { parseBbText, parseCaixaText, parsePdfText, parsePicPayText, parseSantanderConsolidadoText, parseSantanderExtratoText, pdfImages } from '../src/ingest/pdf.ts';
+import { jpegSize } from '../src/ingest/jpeg.ts';
+import { selectOcrImages } from '../src/ingest/imageFilter.ts';
 import { importExtrato, importPdf } from '../src/ingest/import.ts';
 import { normalizeMerchant, parseAmountToCents, parseDateToISO, transactionId } from '../src/ingest/normalize.ts';
 import { classify } from '../src/categorize/classify.ts';
@@ -20,6 +22,8 @@ import { applyEntityGuard } from '../src/query/guard.ts';
 import { isFollowUp, mergeFollowUp } from '../src/query/context.ts';
 import { planHeuristic } from '../src/planner/fake.ts';
 import { looksLikeInjection } from '../src/domain/question.ts';
+import { isValidIsoDate } from '../src/domain/dates.ts';
+import { unsafeDeployReason } from '../src/deploy.ts';
 import { guessAccount } from '../src/ingest/account.ts';
 import { invoiceMonthFromText, looksLikeCardStatement, normalizeInvoiceMonth, parseInstallment, stripInstallment } from '../src/domain/invoice.ts';
 import { invoices } from '../src/stats.ts';
@@ -1064,3 +1068,124 @@ test('manual: recorrentes virtuais entram em periodo e paginam depois da juncao'
   assert.equal(summary.outCents, 2300);
 });
 
+
+test('data inexistente no calendario e recusada, 29/02 de ano bissexto passa', () => {
+  assert.equal(isValidIsoDate('2024-02-29'), true);
+  assert.equal(isValidIsoDate('2026-02-29'), false);
+  assert.equal(isValidIsoDate('2026-02-31'), false);
+  assert.equal(isValidIsoDate('2026-13-01'), false);
+  assert.throws(() => parseDateToISO('31/02/2026'), /Data invalida/);
+  assert.equal(parseDateToISO('29/02/2024'), '2024-02-29');
+  assert.throws(() => parseSpec({ intent: 'sum', filters: { from: '2026-02-31' } }), /aaaa-mm-dd/);
+});
+
+test('receita nao soma estorno: direction=in ignora is_refund', () => {
+  const db = openDb(':memory:');
+  insertTransactions(db, [
+    {
+      id: 'salario', account: 'principal', postedAt: '2026-10-01', amountCents: 10000,
+      description: 'SALARIO', merchant: 'Salario', category: 'Renda', categorySource: 'rule', source: 'imported',
+    },
+    {
+      id: 'estorno', account: 'principal', postedAt: '2026-10-02', amountCents: 5000,
+      description: 'ESTORNO COMPRA', merchant: 'Estorno', category: 'Outros', categorySource: 'rule', source: 'imported',
+      isRefund: true,
+    },
+  ]);
+  const spec = parseSpec({ intent: 'sum', filters: { direction: 'in', from: '2026-10-01', to: '2026-10-31' } });
+  const outcome = executeSpec(db, spec);
+  assert.equal(outcome.kind, 'sum');
+  if (outcome.kind !== 'sum') return;
+  assert.equal(outcome.totalCents, 10000);
+  assert.equal(outcome.count, 1);
+});
+
+test('lgpd: redactDescription mascara CNPJ e RG sem tocar em valor', () => {
+  const redacted = redactDescription('PAGAMENTO CNPJ 12.345.678/0001-90 RG 12.345.678-9 total R$ 1.234,56');
+  assert.equal(redacted, 'PAGAMENTO CNPJ [CNPJ] RG [RG] total R$ 1.234,56');
+});
+
+test('jpegSize le as dimensoes do marcador SOF sem decodificar', () => {
+  const jpeg = Uint8Array.from([
+    0xff, 0xd8,
+    0xff, 0xe0, 0x00, 0x04, 0x00, 0x00,
+    0xff, 0xc0, 0x00, 0x0b, 0x08, 0x01, 0x6d, 0x02, 0x58, 0x01, 0x01, 0x11, 0x00,
+    0xff, 0xd9,
+  ]);
+  assert.deepEqual(jpegSize(jpeg), { width: 600, height: 365 });
+  assert.equal(jpegSize(Uint8Array.from([0xff, 0xd8, 0xff, 0xd9])), null);
+});
+
+test('pdfImages respeita teto de quantidade e de bytes', () => {
+  const mk = (size: number) => {
+    const buf = Buffer.alloc(size, 0x11);
+    buf[0] = 0xff; buf[1] = 0xd8; buf[2] = 0xff;
+    buf[size - 2] = 0xff; buf[size - 1] = 0xd9;
+    return buf;
+  };
+  const pdf = Buffer.concat(Array.from({ length: 12 }, () => mk(2 * 1024 * 1024)));
+  const images = pdfImages(pdf);
+  const total = images.reduce((sum, image) => sum + image.length, 0);
+  assert.ok(images.length <= 8, `imagens: ${images.length}`);
+  assert.ok(total <= 16 * 1024 * 1024, `bytes: ${total}`);
+});
+
+test('lgpd: retencao compara created_at gravado em ISO', () => {
+  const db = openDb(':memory:');
+  ensurePrivacyTables(db);
+  const hash = 'c'.repeat(64);
+  db.prepare(`INSERT INTO manual_entries (id, amount_cents, direction, posted_at, category, session_hash, created_at)
+    VALUES ('velho-iso', 100, 'out', '2026-01-01', 'Outros', ?, '2020-01-01T12:00:00.000Z')`).run(hash);
+  db.prepare(`INSERT INTO manual_entries (id, amount_cents, direction, posted_at, category, session_hash, created_at)
+    VALUES ('novo-iso', 100, 'out', '2026-01-01', 'Outros', ?, ?)`).run(hash, new Date().toISOString());
+  // registro sem sessao (uso local) nao e dado de sessao: a retencao nao apaga
+  db.prepare(`INSERT INTO manual_entries (id, amount_cents, direction, posted_at, category, session_hash, created_at)
+    VALUES ('local', 100, 'out', '2026-01-01', 'Outros', '', '2020-01-01T12:00:00.000Z')`).run();
+  assert.equal(deleteExpiredSessionData(db, 30), 1);
+});
+
+test('deploy: sem senha so sobe em loopback ou com demo publica', () => {
+  assert.equal(unsafeDeployReason('127.0.0.1', false, false), null);
+  assert.equal(unsafeDeployReason('::1', false, false), null);
+  assert.equal(unsafeDeployReason('0.0.0.0', false, true), null);
+  assert.equal(unsafeDeployReason('0.0.0.0', true, false), null);
+  assert.match(unsafeDeployReason('0.0.0.0', false, false) ?? '', /APP_PASSWORD/);
+});
+
+test('manual e recorrente recusam data que nao existe no calendario', () => {
+  const db = openDb(':memory:');
+  assert.throws(
+    () => createManualEntry(db, { amount: 100, postedAt: '2026-02-31', category: 'Mercado' }),
+    /postedAt/,
+  );
+  assert.throws(
+    () => createRecurringTemplate(db, { amount: 100, category: 'Moradia', frequency: 'monthly', startDate: '2026-02-31' }),
+    /startDate/,
+  );
+  const ok = createManualEntry(db, { amount: 100, postedAt: '2026-10-15', category: 'Mercado' });
+  assert.equal(ok.postedAt, '2026-10-15');
+});
+
+function jpegFixture(width: number, height: number, extra = 0): Uint8Array {
+  const head = [
+    0xff, 0xd8,
+    0xff, 0xe0, 0x00, 0x04, 0x00, 0x00,
+    0xff, 0xc0, 0x00, 0x0b, 0x08,
+    (height >> 8) & 0xff, height & 0xff,
+    (width >> 8) & 0xff, width & 0xff,
+    0x01, 0x01, 0x11, 0x00,
+  ];
+  return Uint8Array.from([...head, ...new Uint8Array(Math.max(0, extra)), 0xff, 0xd9]);
+}
+
+test('selectOcrImages corta quantidade, pixels, bytes e imagem sem SOF', () => {
+  const valid = (extra = 0) => jpegFixture(600, 365, extra);
+  assert.equal(selectOcrImages(Array.from({ length: 6 }, () => valid())).length, 4);
+  assert.equal(selectOcrImages([jpegFixture(6000, 5000)]).length, 0);
+  assert.equal(selectOcrImages([Uint8Array.from([0xff, 0xd8, 0xff, 0xd9])]).length, 0);
+  assert.equal(selectOcrImages([valid(6 * 1024 * 1024)]).length, 0);
+  const kept = selectOcrImages(Array.from({ length: 5 }, () => valid(5 * 1024 * 1024)));
+  assert.ok(kept.length <= 4);
+  assert.ok(kept.reduce((sum, image) => sum + image.length, 0) <= 24 * 1024 * 1024);
+  assert.equal(selectOcrImages([]).length, 0);
+});

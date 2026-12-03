@@ -52,6 +52,11 @@ async function loadDomGlobals(): Promise<void> {
 const JPEG_START = Buffer.from([0xff, 0xd8, 0xff]);
 const JPEG_END = Buffer.from([0xff, 0xd9]);
 
+// Um PDF de extrato tem poucas imagens. O teto evita que um PDF malicioso com
+// milhares de JPEGs pequenos encha a memoria so na extracao.
+const MAX_EMBEDDED_IMAGES = 8;
+const MAX_EMBEDDED_BYTES = 16 * 1024 * 1024;
+
 /**
  * JPEGs embutidos no PDF. O extrato da Caixa vem como um print em JPEG dentro
  * do PDF (pdfmake), sem nenhuma fonte: sem isso nao ha o que ler.
@@ -59,13 +64,17 @@ const JPEG_END = Buffer.from([0xff, 0xd9]);
 export function pdfImages(buffer: Uint8Array): Uint8Array[] {
   const bytes = Buffer.from(buffer);
   const images: Uint8Array[] = [];
+  let total = 0;
   let from = 0;
   while (from < bytes.length) {
     const start = bytes.indexOf(JPEG_START, from);
     if (start < 0) break;
     const end = bytes.indexOf(JPEG_END, start + 2);
     if (end < 0) break;
+    const length = end + 2 - start;
+    if (images.length >= MAX_EMBEDDED_IMAGES || total + length > MAX_EMBEDDED_BYTES) break;
     images.push(new Uint8Array(bytes.subarray(start, end + 2)));
+    total += length;
     from = end + 2;
   }
   return images;

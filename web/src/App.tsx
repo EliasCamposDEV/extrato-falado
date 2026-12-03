@@ -33,6 +33,7 @@ import {
   type MyData,
 } from './lib/api.ts';
 import {
+  chooseMonth,
   countLabel,
   dayMonth,
   defaultQuestion,
@@ -46,6 +47,7 @@ import {
   rangeQuestion,
   suggestQuestions,
 } from './lib/format.ts';
+import { createRequestGate } from './lib/requestGate.ts';
 import { useMediaQuery } from './lib/useMediaQuery.ts';
 import type { AskResponse, BudgetItem, ImportResult, MonthCompare, MonthSummary, Range, Source, Transaction } from './types.ts';
 
@@ -129,6 +131,11 @@ export default function App() {
   const lastSpec = useRef<AskResponse['spec'] | null>(null);
   const narrow = useMediaQuery('(max-width: 1100px)');
 
+  // Gate para askQuestion / loadMonth (compartilham loading)
+  const gateRef = useRef(createRequestGate());
+  // Gate separado para loadAll; invalidado quando mês/recorte muda
+  const allGateRef = useRef(createRequestGate());
+
   const bumpEntry = useCallback(() => {
     setEntryNo(nextEntry.current);
     nextEntry.current += 1;
@@ -139,6 +146,7 @@ export default function App() {
       const trimmed = question.trim();
       if (!trimmed) return;
 
+      const req = gateRef.current.begin();
       setLoading(true);
       setError(null);
       setPendingQuestion(trimmed);
@@ -154,13 +162,17 @@ export default function App() {
           lastSpec.current ?? undefined,
           range ?? undefined,
         );
+        if (!gateRef.current.isCurrent(req)) return;
         lastSpec.current = answer.spec;
         setResult(answer);
         bumpEntry();
       } catch (askError) {
+        if (!gateRef.current.isCurrent(req)) return;
         setError(messageOf(askError));
       } finally {
-        setLoading(false);
+        if (gateRef.current.isCurrent(req)) {
+          setLoading(false);
+        }
       }
     },
     [bumpEntry, source, account, includeInternal, range],
@@ -177,71 +189,102 @@ export default function App() {
       // 'range' ausente = mantém o recorte atual; null = volta para o mês escolhido
       const nextRange = override && 'range' in override ? (override.range ?? null) : range;
       const period = nextRange ?? target;
-      setMonth(target);
-      setRange(nextRange);
-      setLoading(true);
-      setError(null);
+
+      // Invalida gate do "ver todos" quando mês/recorte muda
+      allGateRef.current = createRequestGate();
       setAllLoaded(false);
       setLoadingAll(false);
+
+      const req = gateRef.current.begin();
+
+      // Limpa estado imediatamente (também no ramo HTTP, não só manual)
+      setMonth(target);
+      setRange(nextRange);
+      setSummary(null);
+      setTransactions([]);
+      setCompare(null);
+      setBudgets([]);
+      setResult(null);
+      setPendingQuestion('');
+      setError(null);
       setProofOpen(false);
       setDraft('');
       lastSpec.current = null;
 
-      if (nextSource === 'manual') {
-        try {
-          const manual = await getManualSummary(target);
-          setMonths(manual.months);
-        } catch {
-          setMonths([]);
+      setLoading(true);
+
+      try {
+        if (nextSource === 'manual') {
+          if (!gateRef.current.isCurrent(req)) return;
+          try {
+            const manual = await getManualSummary(target);
+            if (!gateRef.current.isCurrent(req)) return;
+            setMonths(manual.months);
+          } catch {
+            if (!gateRef.current.isCurrent(req)) return;
+            setMonths([]);
+          }
+          setLoading(false);
+          return;
         }
-        setSummary(null);
-        setTransactions([]);
-        setCompare(null);
-        setBudgets([]);
-        setResult(null);
-        setPendingQuestion('');
-        setLoading(false);
-        return;
-      }
 
-      const question = nextRange ? rangeQuestion(nextRange.from, nextRange.to) : defaultQuestion(target);
-      setPendingQuestion(question);
-      setResult(null);
+        const question = nextRange ? rangeQuestion(nextRange.from, nextRange.to) : defaultQuestion(target);
+        if (!gateRef.current.isCurrent(req)) return;
+        setPendingQuestion(question);
 
-      const [monthSummary, monthTransactions, answer, monthCompare, monthBudgets] = await Promise.allSettled([
-        getSummary(period, nextSource, nextAccount || undefined, nextInclude),
-        getTransactions(period, 12, nextSource, nextAccount || undefined, nextInclude),
-        ask(question, nextSource, nextAccount || undefined, nextInclude, undefined, nextRange ?? undefined),
-        getCompare(period, nextSource, nextAccount || undefined, nextInclude),
-        getBudgets(period, nextSource, nextAccount || undefined, nextInclude),
-      ]);
+        const [monthSummary, monthTransactions, answer, monthCompare, monthBudgets] = await Promise.allSettled([
+          getSummary(period, nextSource, nextAccount || undefined, nextInclude),
+          getTransactions(period, 12, nextSource, nextAccount || undefined, nextInclude),
+          ask(question, nextSource, nextAccount || undefined, nextInclude, undefined, nextRange ?? undefined),
+          getCompare(period, nextSource, nextAccount || undefined, nextInclude),
+          getBudgets(period, nextSource, nextAccount || undefined, nextInclude),
+        ]);
 
-      if (monthSummary.status === 'fulfilled') {
-        setSummary(monthSummary.value);
-        setMonths(monthSummary.value.months);
-      }
-      if (monthTransactions.status === 'fulfilled') {
-        setTransactions(monthTransactions.value.items);
-      }
-      if (answer.status === 'fulfilled') {
-        lastSpec.current = answer.value.spec;
-        setResult(answer.value);
-        bumpEntry();
-      } else {
-        setError(messageOf(answer.reason));
-      }
-      if (monthCompare.status === 'fulfilled') {
-        setCompare(monthCompare.value);
-      } else {
-        setCompare(null);
-      }
-      if (monthBudgets.status === 'fulfilled') {
-        setBudgets(monthBudgets.value.items);
-      } else {
-        setBudgets([]);
-      }
+        if (!gateRef.current.isCurrent(req)) return;
 
-      setLoading(false);
+        let hasError = false;
+
+        if (monthSummary.status === 'fulfilled') {
+          setSummary(monthSummary.value);
+          setMonths(monthSummary.value.months);
+        } else {
+          hasError = true;
+        }
+        if (monthTransactions.status === 'fulfilled') {
+          setTransactions(monthTransactions.value.items);
+        } else {
+          hasError = true;
+        }
+
+        if (hasError) {
+          setError('nao consegui carregar o mes');
+        }
+
+        if (answer.status === 'fulfilled') {
+          lastSpec.current = answer.value.spec;
+          setResult(answer.value);
+          bumpEntry();
+        } else {
+          setError(messageOf(answer.reason));
+        }
+        if (monthCompare.status === 'fulfilled') {
+          setCompare(monthCompare.value);
+        } else {
+          setCompare(null);
+        }
+        if (monthBudgets.status === 'fulfilled') {
+          setBudgets(monthBudgets.value.items);
+        } else {
+          setBudgets([]);
+        }
+      } catch (loadError) {
+        if (!gateRef.current.isCurrent(req)) return;
+        setError(messageOf(loadError));
+      } finally {
+        if (gateRef.current.isCurrent(req)) {
+          setLoading(false);
+        }
+      }
     },
     [bumpEntry, source, account, includeInternal, range],
   );
@@ -273,7 +316,7 @@ export default function App() {
         if (nextSource === 'manual') {
           const base = await getManualSummary();
           setMonths(base.months);
-          await loadMonth(pickMonth(base.months), next);
+          await loadMonth(chooseMonth(month, base.months, pickMonth(base.months)), next);
           return;
         }
         const base = await getSummary(
@@ -283,7 +326,7 @@ export default function App() {
           next.includeInternal ?? includeInternal,
         );
         setMonths(base.months);
-        await loadMonth(pickMonth(base.months), next);
+        await loadMonth(chooseMonth(month, base.months, pickMonth(base.months)), next);
       } catch {
         // sem lista de meses da API: recarrega o mês que já está na tela com o novo filtro
         await loadMonth(month || pickMonth(months), next);
@@ -486,17 +529,20 @@ export default function App() {
 
   const loadAll = async () => {
     if (loadingAll) return;
+    const req = allGateRef.current.begin();
     setLoadingAll(true);
     try {
       // "ver todos" pede o recorte inteiro; o teto do servidor é a única pausa possível.
       const total = summary?.count ?? 200;
       const all = await getTransactions(range ?? month, Math.min(Math.max(total, 12), 5000), source, account || undefined, includeInternal);
+      if (!allGateRef.current.isCurrent(req)) return;
       setTransactions(all.items);
       setAllLoaded(all.items.length >= total);
     } catch (loadError) {
+      if (!allGateRef.current.isCurrent(req)) return;
       setError(messageOf(loadError));
     } finally {
-      setLoadingAll(false);
+      if (allGateRef.current.isCurrent(req)) setLoadingAll(false);
     }
   };
 

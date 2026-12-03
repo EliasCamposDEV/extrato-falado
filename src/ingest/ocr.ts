@@ -1,11 +1,8 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createWorker } from 'tesseract.js';
+import { selectOcrImages } from './imageFilter.ts';
 
-// um extrato de imagem tem poucas paginas: nao adianta reconhecer 30 imagens
-// de um PDF qualquer nem uma imagem gigante que so gasta CPU
-const MAX_OCR_IMAGES = 4;
-const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
 // abaixo do teto de 60 s da funcao serverless: erra com mensagem em vez de 504.
 // O Docker baixa o traineddata no build, entao OCR local/deploy leva ~5 s por imagem.
 const OCR_TIMEOUT_MS = Number(process.env.OCR_TIMEOUT_MS) || 45_000;
@@ -19,10 +16,11 @@ const OCR_TIMEOUT_MS = Number(process.env.OCR_TIMEOUT_MS) || 45_000;
  * abaixo evitam que um arquivo grande ou ilegivel prenda o servidor.
  */
 export async function ocrImages(images: Uint8Array[]): Promise<string> {
-  const usable = images
-    .filter((image) => image.length > 0 && image.length <= MAX_IMAGE_BYTES)
-    .slice(0, MAX_OCR_IMAGES);
-  if (usable.length === 0) return '';
+  const usable = selectOcrImages(images);
+  if (usable.length === 0) {
+    if (images.length > 0) throw new Error('as imagens do PDF sao grandes demais para OCR');
+    return '';
+  }
 
   const cachePath = process.env.OCR_CACHE_DIR ?? join(process.cwd(), 'data', 'ocr');
   mkdirSync(cachePath, { recursive: true });

@@ -25,7 +25,10 @@ export function redactDescription(text: string): string {
     .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[EMAIL]')
     // telefone com DDD: sem pontos, para nao confundir com CPF pontuado
     .replace(/(?<![\d.])(?:\+?55[\s.-]?)?\(?\d{2}\)?[\s-]?9?\d{4}[\s-]?\d{4}(?![\d.-])/g, '[TELEFONE]')
+    .replace(/\b\d{2}\.?\d{3}\.?\d{3}\/\d{4}-?\d{2}\b/g, '[CNPJ]')
     .replace(/\b\d{3}\.\d{3}\.\d{3}-\d{2}\b|\b\d{11}\b/g, '[CPF]')
+    // RG com separador: 12.345.678-9 ou 12.345.678.9
+    .replace(/\b\d{1,2}\.\d{3}\.\d{3}[-.]\d{1}\b/g, '[RG]')
     .replace(/\d{8,}/g, '[NUMERO]');
 }
 
@@ -129,10 +132,12 @@ export function deleteSessionData(db: Db, sessionHash: string): Record<string, n
 
 /** Retencao: dados de sessao mais velhos que `days` sao descartados. */
 export function deleteExpiredSessionData(db: Db, days = 30): number {
-  const cutoff = new Date(Date.now() - days * 86400000).toISOString().slice(0, 19).replace('T', ' ');
+  // created_at e gravado em ISO (com T e Z): o cutoff precisa do mesmo formato,
+  // senao a comparacao de texto erra na mesma data ("T" > " ").
+  const cutoff = new Date(Date.now() - days * 86400000).toISOString();
   let total = 0;
   for (const table of ['manual_entries', 'recurring_templates', 'budgets', 'consents']) {
-    const res = db.prepare(`DELETE FROM ${table} WHERE session_hash IS NOT NULL AND created_at < ?`).run(cutoff);
+    const res = db.prepare(`DELETE FROM ${table} WHERE session_hash IS NOT NULL AND session_hash <> '' AND created_at < ?`).run(cutoff);
     total += Number(res.changes ?? 0);
   }
   return total;

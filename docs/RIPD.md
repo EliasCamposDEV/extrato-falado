@@ -1,6 +1,6 @@
 # RIPD: Relatório de Impacto à Proteção de Dados Pessoais
 
-Projeto: Extrato Falado · Versão: 1 · Atualização: 22 de novembro de 2026 · Responsável pela revisão: controlador (contato: eliascamposdev@gmail.com; [aviso de privacidade](PRIVACIDADE.md))
+Projeto: Extrato Falado · Versão: 1 · Atualização: 1 de dezembro de 2026 · Responsável pela revisão: controlador (contato: eliascamposdev@gmail.com; [aviso de privacidade](PRIVACIDADE.md))
 
 ## 1. Descrição do tratamento
 
@@ -19,10 +19,10 @@ O tratamento é necessário para a finalidade declarada: responder com precisão
 - LLM opcional, dependente de consentimento específico (`llm`);
 - nenhum valor agregado passa pelo modelo; o SQLite produz os números;
 - importação, edição do extrato, orçamentos e recorrências bloqueados na demo (`403`), eliminando a coleta de extrato real nela;
-- redutor de `[CPF]`, `[EMAIL]`, `[TELEFONE]` e `[NUMERO]` mantido como defesa em profundidade, sem aplicação na demo;
-- isolamento de manuais e consentimentos por `extrato_sid`, com o servidor guardando apenas o SHA-256 do cookie;
+- redutor de `[CPF]`, `[CNPJ]`, `[RG]`, `[EMAIL]`, `[TELEFONE]` e `[NUMERO]` aplicado quando `REDACT_PII=1`;
+- isolamento de manuais e consentimentos por `extrato_sid` (HTTP) ou `__Host-extrato_sid` (HTTPS), com o servidor guardando apenas o SHA-256 do cookie;
 - consentimento prévio e retirada facilitada; direitos acessíveis por `/api/me`, `DELETE /api/me` e `DELETE /api/consent`;
-- retenção curta de 30 dias para manuais e consentimentos **na demo**; fora dela não há purga automática, e dados importados não são isolados por sessão;
+- retenção de 30 dias para registros com `session_hash` (manuais e consentimentos), com purga automática em qualquer modo; dados importados não são isolados por sessão e dependem de `POST /api/reset`;
 - `/api/reset` com modos explícitos: `imported` (padrão) apaga só transações importadas, `sample` restaura a amostra e `all` cobre todas as tabelas; modo inválido é recusado;
 - `/api/health` sem contagens, contas e fontes na demo pública; rate limit em memória e logs sem dados pessoais.
 
@@ -50,8 +50,8 @@ Alternativa menos impactante recomendada ao visitante: usar a demo apenas para c
 | R-1, R-6 | Demo por `PUBLIC_DEMO=1`, com importação e edição do extrato bloqueadas; cookie anônimo `extrato_sid` com SHA-256 no servidor; isolamento de lançamentos manuais e consentimentos por sessão; aviso explícito de que a demo é compartilhada |
 | R-2, R-7 | Redutor de CPF/e-mail/sequências longas mantido como defesa em profundidade; risco de nomes de terceiros documentado como residual para instâncias com importação aberta |
 | R-3 | Aviso sobre Render (EUA/Oregon), LLM opcional e base contratual via Res. CD/ANPD nº 19/2024; consentimento separado para `llm` |
-| R-4, R-6 | `/api/health` sem contagens/contas/fontes na demo, `publicDemo: true` e `ephemeral` calculado; rate limit de 30 consultas/min e 120 requisições/min por hash de sessão; eventos sem dados pessoais em log; aviso sobre PDFs e erros |
-| R-5 | TTL de 30 dias (`RETENTION_DAYS`) para manuais e consentimentos apenas na demo; fora da demo a exclusão depende de ação manual. `/api/reset`: padrão `imported` remove só transações importadas, `sample` restaura a amostra e `all` cobre todas as tabelas |
+| R-4, R-6 | `/api/health` sem contagens/contas/fontes na demo, `publicDemo: true` e `ephemeral` calculado; rate limit de 30 consultas/min, 120 requisições/min por hash de sessão e 300/min por IP (em memória, sem log); eventos sem dados pessoais em log; aviso sobre PDFs e erros |
+| R-5 | TTL de 30 dias (`RETENTION_DAYS`) para registros com `session_hash`, com purga automática em qualquer modo; dados locais sem sessão dependem de ação manual. `/api/reset`: padrão `imported` remove só transações importadas, `sample` restaura a amostra e `all` cobre todas as tabelas |
 | R-8 | Banner de consentimento com `privacy`, `over18`, `shareNotice`, `llm`, registrado com timestamp; retirada por `DELETE /api/consent`; direitos via `GET/DELETE /api/me` |
 
 ### Pendências do controlador
@@ -59,7 +59,7 @@ Alternativa menos impactante recomendada ao visitante: usar a demo apenas para c
 1. Formalizar/verificar instrumentos contratuais e cláusulas-padrão (Res. CD/ANPD nº 19/2024) com Render e com cada provedor de LLM efetivamente usado; manter registro das entidades compartilhadas.
 2. Publicar os dados completos de identificação do controlador; o e-mail de contato já está publicado e não há DPO designado.
 3. Para instâncias com importação aberta, avaliar remoção ou ofuscação de nomes de terceiros nas descrições e revisar a exposição de saldos/entradas inválidas em mensagens de erro.
-4. Definir e documentar prazo/critérios de retenção dos logs operacionais sem dados pessoais; o limite de requisições já usa hash de sessão e não registra IP.
+4. Definir e documentar prazo/critérios de retenção dos logs operacionais sem dados pessoais; o limite de requisições usa hash de sessão e IP apenas em memória, sem gravar nem logar o endereço.
 5. Para uso com extrato real, migrar para instância privada ou persistente com controle de acesso; a demo pública não aceita importação.
 6. Revisar PDFs exportados antes de compartilhá-los e orientar o visitante sobre o conteúdo replicado.
 

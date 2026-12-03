@@ -26,25 +26,71 @@ function setPeriod(params: URLSearchParams, period?: Period): void {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, init);
-  const text = await response.text();
+  // Timeout de 20s quando o caller não passar signal
+  let signal = init?.signal;
+  let controller: AbortController | null = null;
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
 
-  let body: unknown = null;
+  if (!signal) {
+    if (typeof AbortSignal.timeout === 'function') {
+      signal = AbortSignal.timeout(20_000);
+    } else {
+      controller = new AbortController();
+      signal = controller.signal;
+      timeoutId = setTimeout(() => controller?.abort(), 20_000);
+    }
+  }
+
   try {
-    body = text ? (JSON.parse(text) as unknown) : null;
-  } catch {
-    body = null;
-  }
+    const response = await fetch(path, { ...init, signal });
 
-  if (!response.ok) {
-    const message =
-      body && typeof body === 'object' && 'error' in body && typeof body.error === 'string'
-        ? body.error
-        : `o servidor respondeu ${response.status}`;
-    throw new Error(message);
-  }
+    if (response.status === 204) {
+      return undefined as T;
+    }
 
-  return body as T;
+    const text = await response.text();
+
+    let body: unknown = null;
+    if (text) {
+      try {
+        body = JSON.parse(text) as unknown;
+      } catch {
+        if (response.ok) {
+          throw new Error('resposta invalida do servidor');
+        }
+        body = null;
+      }
+    } else if (response.ok) {
+      throw new Error('resposta invalida do servidor');
+    }
+
+    if (!response.ok) {
+      const message =
+        body && typeof body === 'object' && 'error' in body && typeof body.error === 'string'
+          ? body.error
+          : (() => {
+              if (response.status === 401) return 'senha incorreta';
+              if (response.status === 413) return 'arquivo grande demais';
+              if (response.status === 429) return 'muitas requisicoes: espere um minuto';
+              if (response.status >= 500) return 'o servidor falhou; tente de novo';
+              return `o servidor respondeu ${response.status}`;
+            })();
+      throw new Error(message);
+    }
+
+    return body as T;
+  } catch (error) {
+    // AbortSignal.timeout rejeita com TimeoutError; abort manual vem como AbortError
+    if (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) {
+      throw new Error('o servidor demorou demais para responder');
+    }
+    if (error instanceof TypeError) {
+      throw new Error('sem conexao com o servidor');
+    }
+    throw error;
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
 }
 
 /** `ephemeral` sinaliza uma demo com banco temporário, sem persistência garantida. */
@@ -324,3 +370,6 @@ export function updateRecurringTemplate(id: string, payload: Partial<Omit<Recurr
 export function deleteRecurringTemplate(id: string): Promise<void> {
   return request<void>(`/api/recurring/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
+
+/** Exportado para teste: cobre timeout, 204 e corpo invalido sem browser. */
+export { request as requestJson };

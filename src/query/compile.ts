@@ -90,7 +90,7 @@ function buildWhere(spec: QuerySpec): { sql: string; params: (string | number)[]
     params.push(`%${f.text.toLowerCase()}%`);
   }
   if (f.direction === 'out') clauses.push('amount_cents < 0');
-  if (f.direction === 'in') clauses.push('amount_cents > 0');
+  if (f.direction === 'in') clauses.push('amount_cents > 0 AND is_refund = 0');
   if (f.source) {
     clauses.push('source = ?');
     params.push(f.source);

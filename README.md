@@ -63,7 +63,7 @@ A importação é fechada por padrão: na dúvida, recusa em vez de gravar lixo.
 - CSV ou OFX sem nenhum lançamento recebe `400` e não apaga a amostra fictícia.
 - PDF sem a assinatura `%PDF-`, acima de 8 MB ou sem lançamento/saldo reconhecido é recusado.
 - O parser genérico, último recurso, só aceita o documento se o texto indica que é um extrato (`extrato`, `movimentação`, `lançamentos` ou `conta corrente`) e tem pelo menos duas linhas de lançamento. Contrato ou boleto com data e valor no meio não vira transação.
-- OCR só roda quando o PDF quase não tem camada de texto (o print da Caixa tem 16 caracteres), com no máximo 4 imagens e 60 segundos.
+- OCR só roda quando o PDF quase não tem camada de texto (o print da Caixa tem 16 caracteres), com no máximo 4 imagens, 24 MP por imagem e 60 segundos.
 
 ## Segurança da API local
 
@@ -122,7 +122,7 @@ npm run ask -- "quanto gastei em outubro"
 npm run demo                            # 5 perguntas de demonstração
 npm run eval                            # mede planner e resposta (heurístico)
 npm run eval -- --llm                   # mede o planner configurado (usa a rede)
-npm test                                # 111 testes (50 de unidade + 57 de API + 4 de dashboard)
+npm test                                # 129 testes (60 de unidade + 60 de API + 9 de dashboard)
 npm run typecheck
 ```
 
@@ -160,6 +160,12 @@ docker run -d --name extrato -p 8787:8787 \
 | `PUBLIC_DEMO=1` | liga a demo pública: o extrato fica somente leitura para todos; visitantes podem registrar lançamentos manuais e ver o dashboard depois de aceitar o aviso. Sem ela, vale o comportamento local (importação e edição abertas) |
 | `APP_PASSWORD` | alternativa de HTTP Basic para uma instância 100% privada (usuário `extrato`). `/api/health` fica aberto, mas sem detalhes |
 | `EXTRATO_DB` | caminho do banco (no container, `/data/extrato.db`). Monte o volume nesse diretório ou o banco recomeça da amostra a cada deploy |
+| `RETENTION_DAYS` | prazo da purga automática de dados de sessão (padrão 30). Roda em qualquer modo, no máximo uma vez por hora, e só apaga registros com `session_hash`; dados locais sem sessão ficam |
+| `REDACT_PII=1` | mascara CPF, CNPJ, RG, e-mail, telefone e sequências longas de dígitos na importação. Na demo pública vale sempre; no uso local é opcional porque altera a descrição original |
+| `TRUST_PROXY_HOPS=1` | quantos proxies existem na frente do app (padrão 1, o caso do Render). Define qual entrada do `X-Forwarded-For` conta como IP do cliente no rate limit; `0` ignora o header e usa o socket. Valor inválido derruba o boot |
+| `DATA_PERSISTENT=true` | desliga o modo efêmero quando `EXTRATO_DB` está sob `/data`: o banco sobrevive a reinícios |
+
+Sem `APP_PASSWORD` e sem `PUBLIC_DEMO=1`, o servidor **recusa subir** quando `HOST` não é loopback. É a trava contra um container público aberto por engano, e a checagem roda antes de abrir o banco.
 
 No Render, o `render.yaml` é um Blueprint: serviço Docker, health check em `/api/health` e `PUBLIC_DEMO=1`. No plano gratuito não há disco, então os lançamentos manuais da sessão voltam à amostra quando a instância dorme (15 minutos parada) ou é redeployada. Para persistir, troque `plan: free` por `starter` e descomente o bloco `disk` (1 GB em `/data`). Uma instância só: SQLite não escala horizontalmente, e um extrato pessoal não precisa.
 
@@ -169,9 +175,11 @@ O Docker baixa o traineddata do OCR no build (`4.0.0_fast`), então o primeiro P
 
 A demo pública é compartilhada e roda no Render (plano gratuito, Oregon/EUA). Nela não dá para importar arquivo, editar o extrato, usar orçamentos ou recorrências: há só a amostra fictícia e lançamentos manuais isolados por sessão, apagados em 30 dias. Para usar extrato real, rode localmente.
 
-Cada navegador recebe um `extrato_sid` anônimo (`HttpOnly`, `Secure` em HTTPS, `SameSite=Lax`, 30 dias); o servidor guarda só o SHA-256. Um banner bloqueia os manuais até o consentimento. `GET /api/me` devolve os dados da sessão e `DELETE /api/me` apaga. Fora da demo não há expurgo automático.
+Cada navegador recebe um cookie anônimo de 30 dias e o servidor guarda só o SHA-256 dele, isolando lançamentos manuais e consentimentos por sessão. Em HTTP local o cookie é `extrato_sid`; em HTTPS ele vira `__Host-extrato_sid` com `Secure`, `Path=/` e sem `Domain`, o que impede outro subdomínio de sobrescrevê-lo. Todos são `HttpOnly` e `SameSite=Lax`. Um banner bloqueia os manuais até o consentimento; a retirada é `DELETE /api/consent`. `GET /api/me` devolve os dados da sessão e `DELETE /api/me` os apaga. Na demo, a importação também aplica a máscara de PII.
 
-Com `PLANNER=openai`, a pergunta e o contexto da consulta podem ser enviados ao provedor configurado em `.env.example`. Por padrão, o planner heurístico roda offline e nenhum valor passa pelo modelo.
+O limite de requisições é contado por sessão e, em paralelo, por IP (300/min), então apagar o cookie não zera o balde. O IP vem da entrada do `X-Forwarded-For` escrita pelo proxy, na posição definida por `TRUST_PROXY_HOPS`, e não da primeira, que o cliente controla. A purga de `RETENTION_DAYS` (padrão 30 dias) roda em qualquer modo, no máximo uma vez por hora, e só alcança registros com `session_hash`; dados locais sem sessão dependem de `POST /api/reset` ou exclusão manual.
+
+Com `PLANNER=openai`, a pergunta sanitizada (até 300 caracteres) e a data de hoje podem ser enviados ao provedor configurado em `.env.example`; o histórico da consulta não vai, e nenhum lançamento ou valor é enviado. Por padrão, o planner heurístico roda offline e nada sai da máquina.
 
 Documentação: [aviso completo](docs/PRIVACIDADE.md) · [versão HTML](https://extrato-falado.onrender.com/privacidade.html) · [ROPA](docs/ROPA.md) · [RIPD](docs/RIPD.md) · [incidentes](docs/INCIDENTES.md) · [checklist](docs/CHECKLIST-PRIVACIDADE.md).
 

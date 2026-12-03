@@ -170,3 +170,11 @@ export function suggestQuestions(isoMonth: string): string[] {
   const name = monthName(isoMonth);
   return [`Quanto gastei com iFood em ${name}`, `Maiores gastos de ${name}`, `Quanto recebi em ${name}`];
 }
+
+/**
+ * Escolhe o mês alvo ao trocar fonte/conta/filtro.
+ * Mantém o mês atual se ele existir na nova lista; caso contrário usa o fallback.
+ */
+export function chooseMonth(current: string, months: string[], fallback: string): string {
+  return current && months.includes(current) ? current : fallback;
+}

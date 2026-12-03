@@ -1,6 +1,6 @@
 # Aviso de privacidade: Extrato Falado
 
-Última atualização: 22 de novembro de 2026.
+Última atualização: 1 de dezembro de 2026.
 
 > **Antes de usar a demo pública:** ela é compartilhada e roda no plano free do Render, nos Estados Unidos (Oregon). Nela não é possível importar arquivos nem editar o extrato: há só a amostra fictícia e os lançamentos manuais isolados por sessão. Se precisar analisar um extrato real, rode o projeto localmente e não o exponha em instância compartilhada.
 
@@ -27,10 +27,10 @@ Não há cadastro de usuário, senha ou/login: a associação entre visitante e 
 | Lançamentos manuais | Formulário da interface | Descrição, tags, categoria, valor e data |
 | Orçamentos, recorrências e overrides de categoria | Formulários da interface (fora da demo) | Regras criadas pelo usuário local |
 | Registro de consentimento | `POST /api/consent` | `privacy`, `over18`, `shareNotice`, `llm` (booleano) e timestamp, gravados na tabela `consents` |
-| Cookie `extrato_sid` | Navegador | Detalhes na seção 9 |
-| Dados técnicos de acesso | Servidor/proxy | O endereço IP pode ser processado de forma transitória pelo proxy para entrega da página; o limite de requisições usa o hash da sessão, não o IP, e os eventos registrados em log não trazem dados pessoais |
+| Cookie `extrato_sid` / `__Host-extrato_sid` | Navegador | Detalhes na seção 9 |
+| Dados técnicos de acesso | Servidor/proxy | O endereço IP pode ser processado de forma transitória pelo proxy para entrega da página; o limite de requisições usa o hash da sessão e também o IP apenas em memória, sem gravar nem logar o endereço, e os eventos registrados em log não trazem dados pessoais |
 
-Na **demo pública** (ativada por `PUBLIC_DEMO=1`) não é possível importar arquivos nem editar o extrato: há apenas a amostra fictícia e os lançamentos manuais isolados por sessão. Fora dela (desenvolvimento local e testes), a importação funciona e não aplica mascaramento, por isso não se deve importar extrato real em instâncias compartilhadas. O redutor de `[CPF]`, `[EMAIL]`, `[TELEFONE]` e `[NUMERO]` segue implementado como defesa em profundidade, mas não é alcançado na demo.
+Na **demo pública** (ativada por `PUBLIC_DEMO=1`) não é possível importar arquivos nem editar o extrato: há apenas a amostra fictícia e os lançamentos manuais isolados por sessão. Fora dela (desenvolvimento local e testes), a importação funciona; o mascaramento de CPF/CNPJ/RG/e-mail/telefone/sequências longas de dígitos entra com `REDACT_PII=1` e altera a descrição original, então por padrão fica desligado no uso local.
 
 Os dados ficam em SQLite: `data/extrato.db` no uso local e `/data/extrato.db` no container. No plano free do Render, a instância não tem disco persistente: os dados importados são descartados quando ela é reciclada.
 
@@ -79,7 +79,7 @@ O banner não coleta uma autorização específica e destacada para dado sensív
 ## 7. Compartilhamento e transferência internacional
 
 - **Render (hospedagem):** a demo pública roda no Render, região de Oregon, Estados Unidos, no plano free. Isso é uma transferência internacional de dados pessoais (art. 33 da LGPD).
-- **Provedor de LLM opcional:** com `PLANNER=openai`, a pergunta e o contexto da consulta podem ser enviados a um provedor externo compatível com a API OpenAI. O `.env.example` traz exemplos com Groq, Gemini e OpenRouter. O uso por visitante depende do campo `llm` do consentimento. Por padrão, sem chave de API, o planner é heurístico e roda offline. Nenhum valor agregado passa pelo modelo: o SQLite é quem produz os números.
+- **Provedor de LLM opcional:** com `PLANNER=openai`, a pergunta sanitizada (até 300 caracteres) e a data de hoje podem ser enviados a um provedor externo compatível com a API OpenAI. O histórico da consulta não é enviado, e nenhum lançamento, descrição ou valor sai da máquina. O `.env.example` traz exemplos com Groq, Gemini e OpenRouter. O uso por visitante depende do campo `llm` do consentimento. Por padrão, sem chave de API, o planner é heurístico e roda offline. Nenhum valor agregado passa pelo modelo: o SQLite é quem produz os números.
 - **OCR:** `tesseract.js` processa PDFs-imagem localmente; o modelo de idioma é obtido no build da imagem Docker.
 - Não há outros compartilhamentos previstos, nem analytics/telemetria.
 
@@ -89,16 +89,16 @@ A transferência para os Estados Unidos é amparada, como base contratual previs
 
 | Dado | Prazo |
 |---|---|
-| Lançamentos manuais e consentimentos da sessão na demo | 30 dias por padrão (`RETENTION_DAYS`), com exclusão automática ao expirar |
-| Orçamentos e recorrências, fora da demo | Até exclusão manual. Fora da demo não há purga automática por 30 dias |
-| Cookie `extrato_sid` | 30 dias |
+| Lançamentos manuais e consentimentos da sessão | 30 dias por padrão (`RETENTION_DAYS`), com exclusão automática ao expirar, na demo ou fora dela |
+| Orçamentos e recorrências sem sessão (uso local) | Até exclusão manual: a purga de `RETENTION_DAYS` só alcança registros com `session_hash` |
+| Cookie `extrato_sid` / `__Host-extrato_sid` | 30 dias |
 | Hash da sessão (`session_hash`, SHA-256 do cookie) | Enquanto a sessão estiver ativa, observado o prazo dos registros associados |
 | Dados importados (transações, saldos, overrides etc.), apenas em instâncias com importação aberta | Até a instância ser reciclada ou até `POST /api/reset`. O modo padrão `imported` apaga só transações importadas; o modo `all` cobre todas as tabelas |
 | Logs de eventos sem dados pessoais | Enquanto necessários à operação e à investigação de incidentes |
 
 Em uma instância com `EXTRATO_DB` sob `/data` e sem `DATA_PERSISTENT=true`, o campo `ephemeral` do `/api/health` indica que o banco é tratado como efêmero. Para apagar imediatamente os dados da sua sessão, use `DELETE /api/me`. Em instâncias onde a importação está disponível, `POST /api/reset` apaga o conteúdo compartilhado.
 
-A exclusão automática dos 30 dias roda apenas na demo e apenas em registros com `session_hash`. Fora da demo, inclusive no uso local com importação aberta, não há purga automática: orçamentos, recorrências, overrides e dados importados dependem de exclusão manual ou de `POST /api/reset`.
+A exclusão automática dos 30 dias roda em qualquer modo, no máximo uma vez por hora, e apenas em registros com `session_hash`. Fora da demo, inclusive no uso local com importação aberta, orçamentos, recorrências, overrides e dados importados não têm `session_hash` e dependem de exclusão manual ou de `POST /api/reset`.
 
 A retirada do consentimento não apaga, por si só, dados compartilhados de instâncias com importação habilitada. Nesse caso, solicite a exclusão pelo e-mail de contato.
 
@@ -106,7 +106,7 @@ A retirada do consentimento não apaga, por si só, dados compartilhados de inst
 
 | Cookie | Função | Atributos | Duração |
 |---|---|---|---|
-| `extrato_sid` | Identificador anônimo da sessão na demo pública; isola lançamentos manuais de cada visitante. O servidor guarda apenas o SHA-256 desse valor (`session_hash`) | `HttpOnly`, `Secure` em HTTPS, `SameSite=Lax`, `Path=/` | 30 dias |
+| `extrato_sid` (HTTP) / `__Host-extrato_sid` (HTTPS) | Identificador anônimo da sessão na demo pública; isola lançamentos manuais de cada visitante. O servidor guarda apenas o SHA-256 desse valor (`session_hash`) | `HttpOnly`, `Secure` em HTTPS, `SameSite=Lax`, `Path=/`; o prefixo `__Host-` dispensa `Domain` e impede cookie toss por subdomínio | 30 dias |
 
 O `extrato_sid` não é usado para publicidade ou rastreamento entre sites. Fora da demo pública (uso local/testes), ele não é necessário.
 

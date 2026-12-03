@@ -61,6 +61,7 @@ import {
   type ManualEntry,
   type RecurringTemplate,
 } from './manual.ts';
+import { unsafeDeployReason } from './deploy.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 // Antes de qualquer configuracao abaixo: senha, modo demo, porta e hosts
@@ -87,6 +88,9 @@ const MAX_ACCOUNT_LENGTH = 40;
 const AUTH_USER = process.env.APP_USER?.trim() || 'extrato';
 const AUTH_PASSWORD = process.env.APP_PASSWORD ?? '';
 const AUTH_ENABLED = AUTH_PASSWORD.length > 0;
+// Minimizacao opcional no proprio import: mascarar CPF/CNPJ/telefone. Na demo
+// publica vale sempre; no uso local a pessoa decide (perde fidelidade do texto).
+const REDACT_PII = process.env.REDACT_PII === '1';
 
 function safeEqual(a: string, b: string): boolean {
   // hash antes de comparar: timingSafeEqual exige o mesmo tamanho
@@ -130,12 +134,22 @@ function secureRequest(req: IncomingMessage): boolean {
 /** Sessao anonima: o valor bruto fica so no cookie; no banco guarda-se o hash. */
 function sessionScope(req: IncomingMessage, res: ServerResponse): Scope {
   if (!PUBLIC_DEMO) return {};
-  let sid = cookieValue(req, SESSION_COOKIE);
+  // Em HTTPS o cookie usa o prefixo __Host-: o navegador recusa que outro
+  // subdominio defina esse nome, o que fecha a fixacao de sessao por cookie toss.
+  const secure = secureRequest(req);
+  const name = secure ? HOST_COOKIE : SESSION_COOKIE;
+  let sid = cookieValue(req, name);
   if (!/^[a-f0-9]{48}$/.test(sid)) {
     sid = newSessionId();
-    appendCookie(res, `${SESSION_COOKIE}=${sid}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_MAX_AGE}${secureRequest(req) ? '; Secure' : ''}`);
+    appendCookie(res, `${name}=${sid}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_MAX_AGE}${secure ? '; Secure' : ''}`);
   }
   return { sessionHash: hashSession(sid) };
+}
+
+/** IP do cliente atras do proxy; sem header, cai no socket (uso local/teste). */
+function clientIp(req: IncomingMessage): string {
+  const forwarded = String(req.headers['x-forwarded-for'] ?? '').split(',')[0]?.trim();
+  return forwarded || String(req.socket.remoteAddress ?? '');
 }
 
 const rateBuckets = new Map<string, { count: number; reset: number }>();
@@ -233,11 +247,28 @@ function allowedHost(value: string): boolean {
  */
 const PUBLIC_DEMO = (process.env.PUBLIC_DEMO ?? '').trim() === '1';
 const SESSION_COOKIE = 'extrato_sid';
+// Prefixo __Host- exige Secure e Path=/ e proibe Domain: impede cookie toss.
+const HOST_COOKIE = '__Host-extrato_sid';
 const SESSION_MAX_AGE = 30 * 24 * 60 * 60;
 const RETENTION_DAYS = Math.max(1, Number(process.env.RETENTION_DAYS ?? 30) || 30);
 const EPHEMERAL = process.env.DATA_PERSISTENT === 'true'
   ? false
   : DB_PATH.startsWith('/data') || Boolean(process.env.RENDER);
+
+// `node src/server.ts` sobe o servidor; importado por um teste, apenas exporta
+// o handler (nada de porta aberta).
+const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+// Em container o proxy precisa alcançar: HOST=0.0.0.0. Local continua loopback.
+const HOST = process.env.HOST || '127.0.0.1';
+
+// Antes de abrir o banco: configuracao insegura recusa subir e nao cria arquivo.
+if (isMain) {
+  const reason = unsafeDeployReason(HOST, AUTH_ENABLED, PUBLIC_DEMO);
+  if (reason) {
+    console.error(`recusando subir: ${reason}`);
+    process.exit(1);
+  }
+}
 
 const planner: Planner = buildPlanner();
 const db: Db = openDb(DB_PATH);
@@ -520,15 +551,18 @@ export async function handler(req: IncomingMessage, res: ServerResponse): Promis
     const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
 
     const scope = sessionScope(req, res);
+    // retencao roda no maximo uma vez por hora por processo, sem dados pessoais em log
+    if (Date.now() - lastRetentionCleanup > 3_600_000) {
+      lastRetentionCleanup = Date.now();
+      const expired = deleteExpiredSessionData(db, RETENTION_DAYS);
+      if (expired > 0) console.log(`[lgpd] retencao: ${expired} registro(s) de sessao descartado(s)`);
+    }
     if (PUBLIC_DEMO) {
-      // retencao roda no maximo uma vez por hora por processo, sem dados pessoais em log
-      if (Date.now() - lastRetentionCleanup > 3_600_000) {
-        lastRetentionCleanup = Date.now();
-        const expired = deleteExpiredSessionData(db, RETENTION_DAYS);
-        if (expired > 0) console.log(`[lgpd] retencao: ${expired} registro(s) de sessao descartado(s)`);
-      }
       const key = scope.sessionHash ?? '';
+      const ip = clientIp(req);
       if (!rateAllowed(`req:${key}`, 120)) throw new HttpError(429, 'muitas requisições: aguarde um minuto');
+      // bucket por IP: trocar de cookie nao zera o limite
+      if (ip && !rateAllowed(`ip:${ip}`, 300)) throw new HttpError(429, 'muitas requisições: aguarde um minuto');
       if (url.pathname === '/api/ask' && req.method === 'POST' && !rateAllowed(`ask:${key}`, 30)) {
         throw new HttpError(429, 'muitas consultas: aguarde um minuto');
       }
@@ -912,7 +946,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse): Promis
       if (body.invoiceMonth && !invoiceMonth) {
         throw new HttpError(400, 'mês da fatura inválido (use YYYY-MM ou MM/AAAA)');
       }
-      const importOptions: { kind?: 'account' | 'card'; invoiceMonth?: string | null; redactPii: boolean } = { kind, invoiceMonth, redactPii: PUBLIC_DEMO };
+      const importOptions: { kind?: 'account' | 'card'; invoiceMonth?: string | null; redactPii: boolean } = { kind, invoiceMonth, redactPii: REDACT_PII || PUBLIC_DEMO };
       const result = base64
         ? await importPdf(db, Buffer.from(base64, 'base64'), account, 'imported', importOptions)
         : importExtrato(db, content, account, 'imported', importOptions);
@@ -1013,12 +1047,8 @@ export async function handler(req: IncomingMessage, res: ServerResponse): Promis
 }
 
 // `node src/server.ts` sobe o servidor; importado por um teste, apenas exporta
-// o handler (nada de porta aberta).
-const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-
+// o handler (nada de porta aberta): ver a guarda de deploy no topo do modulo.
 if (isMain) {
-  // em container o proxy precisa alcançar: HOST=0.0.0.0. Local continua loopback.
-  const HOST = process.env.HOST || '127.0.0.1';
   createServer(handler).listen(PORT, HOST, () => {
     console.log(`api   http://${HOST}:${PORT}`);
     console.log(`planner: ${planner.name}`);

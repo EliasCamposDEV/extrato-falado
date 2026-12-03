@@ -7,6 +7,7 @@
  */
 
 import { normalizeInvoiceMonth } from '../domain/invoice.ts';
+import { isValidIsoDate } from '../domain/dates.ts';
 
 export type Intent = 'sum' | 'count' | 'average' | 'breakdown' | 'list';
 export type Direction = 'in' | 'out' | 'any';
@@ -52,7 +53,7 @@ function asString(value: unknown, field: string): string {
 
 function asDate(value: unknown, field: string): string {
   const date = asString(value, field);
-  if (!ISO_DATE.test(date) || Number.isNaN(Date.parse(`${date}T00:00:00Z`))) {
+  if (!ISO_DATE.test(date) || !isValidIsoDate(date)) {
     throw new SpecError(`campo "${field}" deve ser data ISO (aaaa-mm-dd), recebido "${date}"`);
   }
   return date;

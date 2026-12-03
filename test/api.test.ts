@@ -449,6 +449,16 @@ test('api: POST de outra origem é recusado com 403', async () => {
   assert.equal(reply.status, 403);
 });
 
+test('demo: em HTTPS o cookie de sessao usa __Host- e Secure', async () => {
+  const reply = await demoCall('/api/consent', { headers: { 'x-forwarded-proto': 'https' } });
+  assert.equal(reply.status, 200);
+  const cookie = reply.headers.get('set-cookie') ?? '';
+  assert.match(cookie, /__Host-extrato_sid=[a-f0-9]{48}/);
+  assert.match(cookie, /Secure/);
+  assert.match(cookie, /HttpOnly/);
+  assert.doesNotMatch(cookie, /Domain=/);
+});
+
 test('api: Host que não é loopback é recusado (DNS rebinding)', async () => {
   const reply = await rawCall('/api/health', { host: 'evil.example' });
   assert.equal(reply.status, 403);
@@ -1251,4 +1261,31 @@ test('lgpd: source invalido nao aciona o provedor externo', async () => {
   }, SESSION_D);
   assert.equal(ask.status, 400, JSON.stringify(ask.body));
   assert.equal(llmCalls, 0, 'a validacao deve acontecer antes de qualquer chamada externa');
+});
+
+test('api: manual e recorrente recusam data que nao existe no calendario', async () => {
+  const badManual = await post('/api/manual', { amount: 100, postedAt: '2026-02-31', category: 'Mercado' });
+  assert.equal(badManual.status, 400);
+  const okManual = await post('/api/manual', { amount: 100, postedAt: '2026-10-15', category: 'Mercado' });
+  assert.equal(okManual.status, 201);
+  const badRecurring = await post('/api/recurring', { amount: 100, category: 'Moradia', frequency: 'monthly', startDate: '2026-02-31' });
+  assert.equal(badRecurring.status, 400);
+  const deleted = await call(`/api/manual/${encodeURIComponent(okManual.body.id)}`, { method: 'DELETE' });
+  assert.equal(deleted.status, 204);
+});
+
+test('config: sem senha e sem demo, host publico recusa subir antes de abrir o banco', async () => {
+  const child = spawn(process.execPath, ['--experimental-strip-types', '--no-warnings', join(ROOT, 'src', 'server.ts')], {
+    cwd: ROOT,
+    env: { ...process.env, HOST: '0.0.0.0', PUBLIC_DEMO: '', APP_PASSWORD: '', EXTRATO_DB: join(dataDir, 'boot-guard.db'), PORT: '0' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stderr = '';
+  child.stderr.on('data', (chunk) => { stderr += chunk; });
+  // se a guarda falhar, o servidor ficaria escutando e o teste penduraria
+  const timer = setTimeout(() => child.kill(), 10_000);
+  const code = await new Promise((resolve) => child.on('exit', resolve));
+  clearTimeout(timer);
+  assert.equal(code, 1);
+  assert.match(stderr, /APP_PASSWORD/);
 });

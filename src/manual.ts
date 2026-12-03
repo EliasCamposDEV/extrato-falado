@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Db } from './db.ts';
 import type { Scope } from './privacy.ts';
+import { isValidIsoDate } from './domain/dates.ts';
 
 export interface ManualEntry {
   id: string;
@@ -78,7 +79,8 @@ const MAX_DESC = 200;
 const MAX_CAT = 60;
 
 function validateDate(s: string): boolean {
-  return /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s));
+  // Date.parse normaliza 31/02 para 03/03; a data tem que existir no calendario.
+  return isValidIsoDate(s);
 }
 
 function validateManual(input: ManualInput): void {

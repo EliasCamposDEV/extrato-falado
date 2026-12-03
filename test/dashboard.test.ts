@@ -109,3 +109,58 @@ test('dashboard: erro de req cancelada nao aparece', async () => {
   assert.deepEqual(rec.events, ['start', 'start', 'failure', 'finish']);
   assert.deepEqual(rec.errors, ['novo']);
 });
+
+import { createRequestGate } from '../web/src/lib/requestGate.ts';
+import { chooseMonth } from '../web/src/lib/format.ts';
+import { requestJson } from '../web/src/lib/api.ts';
+
+test('requestGate: so a ultima requisicao e atual', () => {
+  const gate = createRequestGate();
+  const antiga = gate.begin();
+  const nova = gate.begin();
+  assert.equal(gate.isCurrent(antiga), false);
+  assert.equal(gate.isCurrent(nova), true);
+});
+
+test('chooseMonth mantem o mes atual quando ele existe na nova lista', () => {
+  assert.equal(chooseMonth('2026-08', ['2026-10', '2026-08'], '2026-10'), '2026-08');
+  assert.equal(chooseMonth('2026-07', ['2026-10'], '2026-10'), '2026-10');
+  assert.equal(chooseMonth('', ['2026-10'], '2026-10'), '2026-10');
+});
+
+test('api: 2xx com corpo invalido rejeita em vez de devolver null', async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = (async () => new Response('nao e json', { status: 200 })) as typeof fetch;
+  try {
+    await assert.rejects(requestJson('/api/summary'), /resposta invalida/);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('api: 204 resolve vazio (DELETE sem corpo)', async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(null, { status: 204 })) as typeof fetch;
+  try {
+    assert.equal(await requestJson('/api/manual/x', { method: 'DELETE' }), undefined);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('api: aborto/timeout vira mensagem propria e rede tambem', async () => {
+  const original = globalThis.fetch;
+  try {
+    globalThis.fetch = (async () => {
+      throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+    }) as typeof fetch;
+    await assert.rejects(requestJson('/x', { signal: AbortSignal.abort() }), /demorou demais/);
+
+    globalThis.fetch = (async () => {
+      throw new TypeError('fetch failed');
+    }) as typeof fetch;
+    await assert.rejects(requestJson('/x'), /sem conexao/);
+  } finally {
+    globalThis.fetch = original;
+  }
+});

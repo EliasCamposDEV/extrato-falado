@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isValidIsoDate } from '../domain/dates.ts';
 
 export function stripAccents(value: string): string {
   return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -66,7 +67,7 @@ export function parseDateToISO(input: string): string {
     throw new Error(`Data invalida: "${input}"`);
   }
   const iso = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-  if (Number.isNaN(Date.parse(`${iso}T00:00:00Z`))) {
+  if (!isValidIsoDate(iso)) {
     throw new Error(`Data invalida: "${input}"`);
   }
   return iso;

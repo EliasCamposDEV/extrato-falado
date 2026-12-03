@@ -160,7 +160,7 @@ export interface ImportResult {
   read: number;
   inserted: number;
   duplicates: number;
-  format: 'csv' | 'ofx' | 'pdf';
+  format: 'csv' | 'ofx' | 'pdf' | 'openfinance';
   account?: string;
   via?: 'texto' | 'ocr';
   ocrCorrections?: number;

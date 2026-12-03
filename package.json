@@ -11,7 +11,7 @@
     "ask": "node --experimental-strip-types --no-warnings src/cli.ts ask",
     "demo": "node --experimental-strip-types --no-warnings src/cli.ts demo",
     "eval": "node --experimental-strip-types --no-warnings src/cli.ts eval",
-    "test": "node --experimental-strip-types --no-warnings --test test/core.test.ts test/api.test.ts test/dashboard.test.ts",
+    "test": "node --experimental-strip-types --no-warnings --test test/core.test.ts test/api.test.ts test/dashboard.test.ts test/openfinance.test.ts",
     "typecheck": "tsc --noEmit",
     "dev": "node --experimental-strip-types --no-warnings scripts/dev.ts",
     "dev:api": "node --experimental-strip-types --no-warnings src/server.ts",

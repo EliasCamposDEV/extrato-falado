@@ -5,6 +5,7 @@ import { parseOfx, parseOfxBalance } from './ofx.ts';
 import { parsePdfDocument } from './pdf.ts';
 import { normalizeMerchant, transactionId } from './normalize.ts';
 import { redactDescription } from '../privacy.ts';
+import { type ImportRow } from './types.ts';
 import {
   invoiceMonthFromText,
   looksLikeCardStatement,
@@ -26,7 +27,7 @@ export interface ImportResult {
   read: number;
   inserted: number;
   duplicates: number;
-  format: 'csv' | 'ofx' | 'pdf';
+  format: 'csv' | 'ofx' | 'pdf' | 'openfinance';
   /** conta em que os lancamentos foram gravados (detectada ou escolhida) */
   account: string;
   /** mes (aaaa-mm) do proprio arquivo, para o recibo nao mostrar o mes de outro extrato */
@@ -156,7 +157,7 @@ export async function importPdf(
 
 function persist(
   db: Db,
-  parsed: ParsedRow[],
+  parsed: ImportRow[],
   account: string,
   importSource: 'sample' | 'imported',
   format: ImportResult['format'],
@@ -171,7 +172,10 @@ function persist(
   let installments = 0;
   const rows = parsed.map((row) => {
     // "PARCELA 3/10" e metadata, nao nome da loja: sai da descricao e vira coluna
-    const installment = invoiceMonth ? parseInstallment(row.description) : null;
+    const rowInvoiceMonth = row.invoiceMonth ?? invoiceMonth;
+    const installment = row.installmentNo
+      ? { no: row.installmentNo, total: row.installmentTotal ?? row.installmentNo }
+      : rowInvoiceMonth ? parseInstallment(row.description) : null;
     const rawDescription = installment ? stripInstallment(row.description) : row.description;
     const description = redactPii ? redactDescription(rawDescription) : rawDescription;
     if (installment) installments += 1;
@@ -194,7 +198,7 @@ function persist(
       category,
       categorySource,
       source: importSource,
-      invoiceMonth,
+      invoiceMonth: rowInvoiceMonth,
       installmentNo: installment?.no ?? null,
       installmentTotal: installment?.total ?? null,
     };
@@ -246,4 +250,35 @@ function persist(
     invoiceMonth,
     installments: installments || undefined,
   };
+}
+
+export interface RowImportOptions {
+  invoiceMonth?: string | null;
+  redactPii?: boolean;
+  format?: ImportResult['format'];
+}
+
+/**
+ * Porta de entrada para linhas ja normalizadas (Open Finance). O caller
+ * agrupa por conta e chama uma vez por conta: `persist` trabalha com uma
+ * conta por vez e a deteccao de transferencia interna varre o banco todo.
+ */
+export function importRows(
+  db: Db,
+  rows: ImportRow[],
+  account: string,
+  importSource: 'sample' | 'imported' = 'imported',
+  options: RowImportOptions = {},
+): ImportResult {
+  return persist(
+    db,
+    rows,
+    account,
+    importSource,
+    options.format ?? 'openfinance',
+    null,
+    null,
+    options.invoiceMonth ?? null,
+    options.redactPii ?? false,
+  );
 }

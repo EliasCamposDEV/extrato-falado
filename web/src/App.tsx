@@ -6,6 +6,7 @@ import { Ledger } from './components/Ledger.tsx';
 import { Mechanism } from './components/Mechanism.tsx';
 import { Transactions } from './components/Transactions.tsx';
 import { ManualEntries } from './components/ManualEntries.tsx';
+import { OpenFinance } from './components/OpenFinance.tsx';
 import { Dashboard } from './components/Dashboard.tsx';
 import { ConsentBanner } from './components/ConsentBanner.tsx';
 import {
@@ -82,7 +83,7 @@ const MAX_FILE = 12 * 1024 * 1024;
 // PDF viaja em base64 (+33%): 8 MB de arquivo cabem no limite de 12 MB do servidor
 const MAX_PDF = 8 * 1024 * 1024;
 
-const SECTION_IDS = ['consulta', 'lancamentos', 'manuais', 'dashboard', 'como-funciona'];
+const SECTION_IDS = ['consulta', 'lancamentos', 'manuais', 'openfinance', 'dashboard', 'como-funciona'];
 
 export default function App() {
   const [summary, setSummary] = useState<MonthSummary | null>(null);
@@ -431,6 +432,18 @@ export default function App() {
     }
   };
 
+  /** O sync gravou extrato real: a tela passa a mostrar o dado importado. */
+  const handleOpenFinanceSynced = async () => {
+    setSource('imported');
+    try {
+      const base = await getSummary(undefined, 'imported', account || undefined, includeInternal);
+      setMonths(base.months);
+      await loadMonth(pickMonth(base.months), { source: 'imported', account, includeInternal });
+    } catch (syncError) {
+      setError(messageOf(syncError));
+    }
+  };
+
   // os campos de data mostram o recorte que está na tela, inclusive quando vem de um import ou do botão "mês todo"
   useEffect(() => {
     setDraftFrom(range?.from ?? '');
@@ -641,6 +654,11 @@ export default function App() {
             <a href="#manuais" aria-current={activeSection === "manuais" ? "page" : undefined} onClick={() => setActiveSection("manuais")}>
               Manuais
             </a>
+            {readOnly ? null : (
+              <a href="#openfinance" aria-current={activeSection === "openfinance" ? "page" : undefined} onClick={() => setActiveSection("openfinance")}>
+                Open Finance
+              </a>
+            )}
             <a href="#dashboard" aria-current={activeSection === "dashboard" ? "page" : undefined} onClick={() => setActiveSection("dashboard")}>
               Dashboard
             </a>
@@ -1023,6 +1041,17 @@ export default function App() {
               </div>
             ) : null}
           </section>
+
+          {!readOnly ? (
+            <section id="openfinance" className="openfinance" aria-label="Conexões Open Finance">
+              <OpenFinance
+                key={manualRevision}
+                active={activeSection === 'openfinance'}
+                locked={!dataAllowed}
+                onSynced={() => void handleOpenFinanceSynced()}
+              />
+            </section>
+          ) : null}
 
           <section id="dashboard" className="dashboard-wrap" aria-label="Dashboard">
             <Dashboard month={month} source={source} revision={manualRevision} summary={summary} />

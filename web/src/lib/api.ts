@@ -6,6 +6,8 @@ import type {
   ManualSummary,
   MonthSummary,
   MonthCompare,
+  OpenFinanceItem,
+  OpenFinanceSyncResult,
   Range,
   RecurringTemplate,
   Transaction,
@@ -369,6 +371,36 @@ export function updateRecurringTemplate(id: string, payload: Partial<Omit<Recurr
 }
 export function deleteRecurringTemplate(id: string): Promise<void> {
   return request<void>(`/api/recurring/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+// ---- Open Finance ----
+
+/** O id do agregador nunca trafega: a API trabalha com o id interno da conexao. */
+export function listOpenFinanceItems(): Promise<{ items: OpenFinanceItem[] }> {
+  return request('/api/openfinance/items');
+}
+
+export function registerOpenFinanceItem(externalId: string): Promise<OpenFinanceItem> {
+  return request('/api/openfinance/items', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ externalId }),
+  });
+}
+
+/**
+ * Um sync percorre um ano de extrato por conta no agregador, entao o timeout
+ * padrao de 20s do `request` cortaria a operacao no meio.
+ */
+export function syncOpenFinanceItem(id: string): Promise<OpenFinanceSyncResult> {
+  return request(`/api/openfinance/items/${encodeURIComponent(id)}/sync`, {
+    method: 'POST',
+    ...(typeof AbortSignal.timeout === 'function' ? { signal: AbortSignal.timeout(120_000) } : {}),
+  });
+}
+
+export function deleteOpenFinanceItem(id: string): Promise<void> {
+  return request<void>(`/api/openfinance/items/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
 /** Exportado para teste: cobre timeout, 204 e corpo invalido sem browser. */

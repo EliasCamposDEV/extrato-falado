@@ -156,6 +156,35 @@ export interface Transaction {
   isRefund?: boolean;
 }
 
+/** Conexao de Open Finance como a API devolve: o id do agregador nunca sai do servidor. */
+export interface OpenFinanceItem {
+  id: string;
+  provider: string;
+  label: string | null;
+  status: 'pending' | 'ready' | 'error' | 'revoked';
+  createdAt: string;
+  lastSyncAt: string | null;
+  revokedAt: string | null;
+}
+
+export interface OpenFinanceAccountReceipt {
+  account: string;
+  read: number;
+  inserted: number;
+  duplicates: number;
+  skipped: number;
+}
+
+export interface OpenFinanceSyncResult {
+  item: OpenFinanceItem;
+  accounts: OpenFinanceAccountReceipt[];
+  inserted: number;
+  duplicates: number;
+  skipped: number;
+  sources: { sample: number; imported: number };
+  transfers: number;
+}
+
 export interface ImportResult {
   read: number;
   inserted: number;

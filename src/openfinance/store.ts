@@ -40,8 +40,10 @@ export function ensureOpenFinanceTables(db: Db): void {
     last_sync_at TEXT,
     revoked_at TEXT
   )`);
-  // uma conexao do agregador nao pode ser registrada duas vezes na instalacao
-  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS ux_of_items_external ON of_items (provider, external_id)');
+  // O indice antigo era global: duas sessoes nao podiam registrar o mesmo item.
+  // Agora o escopo faz parte da unicidade. Bancos existentes trocam o indice.
+  db.exec('DROP INDEX IF EXISTS ux_of_items_external');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS ux_of_items_scope ON of_items (provider, external_id, session_hash)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_of_items_session ON of_items (session_hash, created_at DESC)');
 }
 

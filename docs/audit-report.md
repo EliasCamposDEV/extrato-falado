@@ -1,0 +1,112 @@
+# Relatorio de auditoria: codigo, seguranca e UX
+
+Data: 2026-12-03
+Escopo: backend Node/SQLite, frontend React, ingestao CSV/OFX/PDF/OCR, Open Finance, privacidade/LGPD, build/deploy e testes.
+
+## Resumo
+
+Nao foram encontradas vulnerabilidades criticas ou altas no estado atual do codigo. Os checks oficiais passaram. A auditoria resultou em duas correcoes de seguranca de severidade media, documentadas abaixo, e em verificacao manual de fluxos no navegador em desktop e mobile.
+
+## Achados priorizados
+
+### Critico
+
+Nenhum.
+
+### Alto
+
+Nenhum.
+
+### Medio
+
+- M1 - Deteccao de HTTPS confiava em `X-Forwarded-Proto` mesmo sem proxy confiavel.
+  - Arquivo: `src/server.ts`, funcao `secureRequest`.
+  - Risco: um cliente direto podia forcar o cookie `__Host-`/`Secure`, atrapalhando a sessao.
+  - Correcao: o header so e considerado quando `TRUST_PROXY_HOPS > 0`; usa o ultimo valor da cadeia; caso contrario usa apenas o estado TLS do socket.
+  - Commit: `Seguranca: endurece deteccao de HTTPS e cookie malformado`.
+
+- M2 - `decodeURIComponent` em `cookieValue` podia lancar em cookie malformado.
+  - Arquivo: `src/server.ts`, funcao `cookieValue`.
+  - Risco: requisicao com cookie invalido podia virar erro 500 em vez de ser tratada como sessao ausente.
+  - Correcao: falha de decodificacao retorna string vazia.
+  - Commit: mesmo commit acima.
+
+- M3 - Importacao aceita corpo JSON de ate 12 MB e OCR pode ser custoso.
+  - Arquivos: `src/server.ts`, `src/ingest/import.ts`, `src/ingest/ocr.ts`.
+  - Risco residual: em modo local nao ha rate limit; um arquivo grande pode consumir memoria/CPU.
+  - Mitigacao existente: limite de 8 MB para PDF, timeout de OCR, limites de rate limit na demo publica.
+  - Status: documentado como residual; nao alterado para nao mudar o comportamento esperado de importacao.
+
+- M4 - Contrato do agregador Open Finance nao foi exercitado contra a API real.
+  - Arquivo: `src/openfinance/pluggy.ts`.
+  - Risco residual: campos e rotas podem diferir da documentacao publica.
+  - Status: testes usam servidor falso; ver secao de residuais.
+
+### Baixo
+
+- B1 - `account_balances` e global, nao escopado por sessao.
+  - Arquivo: `src/db.ts`, funcoes `getAccountBalance` e `setAccountBalance`.
+  - Impacto: em uso local com varias sessoes, saldos de conta podem se sobrescrever.
+  - Status: nao afeta a demo publica, onde importacao e bloqueada.
+
+- B2 - `allowedHost` ignora porta em origens loopback.
+  - Arquivo: `src/server.ts`, funcao `allowedHost`.
+  - Impacto: aceita qualquer porta em `localhost`, necessario para o Vite em desenvolvimento.
+  - Status: comportamento intencional para dev; em deploy a origem e validada pelo host declarado.
+
+- B3 - Mensagens genericas de erro retornam texto ao cliente.
+  - Arquivo: `src/server.ts`, bloco `catch` do handler.
+  - Impacto: nao ha stack trace, mas a mensagem pode expor detalhe interno de validacao.
+  - Status: aceitavel; mensagens sao voltadas ao usuario.
+
+- B4 - Acessibilidade e responsividade nao foram auditadas com ferramenta formal.
+  - Status: verificacao visual manual em desktop e mobile; ver secao de UX.
+
+## Correcoes aplicadas
+
+- `src/server.ts`: deteccao de HTTPS e cookie malformado.
+- Commits locais criados, sem push.
+
+## Checks oficiais
+
+- `npm audit`: 0 vulnerabilidades.
+- `npm run typecheck`: limpo.
+- `npm run build`: sucesso.
+- `npm test`: 165/165 testes passando.
+- `npm run eval`: 12/12 casos.
+- `git diff --check`: sem saida.
+
+## Verificacao no navegador
+
+Fluxos exercitados manualmente com as ferramentas de preview do navegador:
+
+- Desktop (1280x900): pagina inicial, consulta, lancamento manual, orcamento, exportacao PDF.
+- Mobile (390x844): pagina inicial e layout responsivo.
+- Erro de upload: importacao de PDF invalido retorna mensagem de erro.
+- Evidencias salvas em `docs/audit-desktop-home.png`, `docs/audit-desktop-manual.png`, `docs/audit-desktop-query.png` e `docs/audit-mobile-home.png`.
+
+Resultados observados:
+
+- Lancamento manual foi criado e apareceu na lista.
+- Orcamento foi definido para Supermercado.
+- Consulta retornou valor calculado pelo SQLite.
+- Exportacao PDF respondeu HTTP 200.
+- Upload invalido retornou erro legivel.
+- Nao foi observado overflow horizontal no mobile.
+
+## Revisao de privacidade
+
+Documentos em `docs/PRIVACIDADE.md`, `docs/ROPA.md`, `docs/RIPD.md`, `docs/CHECKLIST-PRIVACIDADE.md` e `web/public/privacidade.html` foram confrontados com o codigo de escopo por sessao, `/api/me`, `DELETE /api/me`, reset e retencao. Nao foram encontradas promessas implementadas de forma divergente nesta rodada; as tabelas de sessao continuam escopadas por `session_hash`.
+
+## Itens residuais
+
+1. Open Finance real: nao ha credenciais Pluggy validas no ambiente. Apenas o servidor falso e os testes de unidade foram exercitados. Validar campos, rotas e revogacao contra a API real antes de producao.
+2. E2E automatizado: nao foi adicionado um suite Playwright ao repositorio. A verificacao foi feita com automacao de navegador equivalente e evidencias visuais.
+3. OCR com PDF grande: nao foi exercitado com arquivo real de extrato escaneado. Os limites e timeout existem, mas o comportamento em producao depende do ambiente.
+4. Rate limit local: o modo local nao aplica rate limit. Isso e esperado para desenvolvimento, mas deve ser considerado em qualquer exposicao publica sem `PUBLIC_DEMO`.
+5. Acessibilidade formal: nao foi executado auditor com Lighthouse/axe. A revisao foi visual e por navegacao basica.
+
+## Conclusao
+
+A base esta estavel e os checks oficiais passam. As correcoes aplicadas reduzem risco de manipulacao de cookie e sessao em deploy com ou sem proxy. Os itens residuais dependem de credenciais externas ou de infraestrutura de teste que nao esta disponivel neste ambiente.
+EOF

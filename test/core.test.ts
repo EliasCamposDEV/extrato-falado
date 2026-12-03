@@ -11,6 +11,7 @@ import { parseOfx } from '../src/ingest/ofx.ts';
 import { parseBbText, parseCaixaText, parsePdfText, parsePicPayText, parseSantanderConsolidadoText, parseSantanderExtratoText, pdfImages } from '../src/ingest/pdf.ts';
 import { jpegSize } from '../src/ingest/jpeg.ts';
 import { selectOcrImages } from '../src/ingest/imageFilter.ts';
+import { clientIpFrom, parseTrustProxyHops } from '../src/net.ts';
 import { importExtrato, importPdf } from '../src/ingest/import.ts';
 import { normalizeMerchant, parseAmountToCents, parseDateToISO, transactionId } from '../src/ingest/normalize.ts';
 import { classify } from '../src/categorize/classify.ts';
@@ -1180,12 +1181,39 @@ function jpegFixture(width: number, height: number, extra = 0): Uint8Array {
 
 test('selectOcrImages corta quantidade, pixels, bytes e imagem sem SOF', () => {
   const valid = (extra = 0) => jpegFixture(600, 365, extra);
-  assert.equal(selectOcrImages(Array.from({ length: 6 }, () => valid())).length, 4);
-  assert.equal(selectOcrImages([jpegFixture(6000, 5000)]).length, 0);
-  assert.equal(selectOcrImages([Uint8Array.from([0xff, 0xd8, 0xff, 0xd9])]).length, 0);
-  assert.equal(selectOcrImages([valid(6 * 1024 * 1024)]).length, 0);
+  const many = selectOcrImages(Array.from({ length: 6 }, () => valid()));
+  assert.equal(many.images.length, 4);
+  // as duas paginas cortadas precisam aparecer no recibo: importacao parcial nao e silenciosa
+  assert.equal(many.skipped, 2);
+  assert.equal(selectOcrImages([jpegFixture(6000, 5000)]).images.length, 0);
+  assert.equal(selectOcrImages([jpegFixture(6000, 5000)]).skipped, 1);
+  assert.equal(selectOcrImages([Uint8Array.from([0xff, 0xd8, 0xff, 0xd9])]).images.length, 0);
+  assert.equal(selectOcrImages([valid(6 * 1024 * 1024)]).images.length, 0);
   const kept = selectOcrImages(Array.from({ length: 5 }, () => valid(5 * 1024 * 1024)));
-  assert.ok(kept.length <= 4);
-  assert.ok(kept.reduce((sum, image) => sum + image.length, 0) <= 24 * 1024 * 1024);
-  assert.equal(selectOcrImages([]).length, 0);
+  assert.ok(kept.images.length <= 4);
+  assert.ok(kept.images.reduce((sum, image) => sum + image.length, 0) <= 24 * 1024 * 1024);
+  assert.equal(kept.images.length + kept.skipped, 5);
+  assert.deepEqual(selectOcrImages([]), { images: [], skipped: 0 });
+});
+
+test('clientIpFrom so confia nas entradas escritas pelos proxies configurados', () => {
+  assert.equal(parseTrustProxyHops(undefined), 1);
+  assert.equal(parseTrustProxyHops(''), 1);
+  assert.equal(parseTrustProxyHops('0'), 0);
+  assert.equal(parseTrustProxyHops('2'), 2);
+  assert.throws(() => parseTrustProxyHops('-1'));
+  assert.throws(() => parseTrustProxyHops('1.5'));
+  assert.throws(() => parseTrustProxyHops('abc'));
+
+  // sem header: socket (uso local/teste)
+  assert.equal(clientIpFrom(undefined, '10.0.0.1', 1), '10.0.0.1');
+  // 1 proxy: a ultima entrada foi escrita por ele; a primeira veio do atacante
+  assert.equal(clientIpFrom('6.6.6.6, 200.1.2.3', '10.0.0.1', 1), '200.1.2.3');
+  // 2 proxies (CDN + host): o cliente e a entrada 2 posicoes antes do fim
+  assert.equal(clientIpFrom('6.6.6.6, 200.1.2.3, 10.0.0.9', '10.0.0.1', 2), '200.1.2.3');
+  // 0 hops: header ignorado de proposito
+  assert.equal(clientIpFrom('6.6.6.6', '10.0.0.1', 0), '10.0.0.1');
+  // cadeia menor que o numero de proxies: nao da para confiar, usa o socket
+  assert.equal(clientIpFrom('200.1.2.3', '10.0.0.1', 2), '10.0.0.1');
+  assert.equal(clientIpFrom(' , ', '10.0.0.1', 1), '10.0.0.1');
 });

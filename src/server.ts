@@ -62,6 +62,7 @@ import {
   type RecurringTemplate,
 } from './manual.ts';
 import { unsafeDeployReason } from './deploy.ts';
+import { clientIpFrom, parseTrustProxyHops } from './net.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 // Antes de qualquer configuracao abaixo: senha, modo demo, porta e hosts
@@ -91,6 +92,10 @@ const AUTH_ENABLED = AUTH_PASSWORD.length > 0;
 // Minimizacao opcional no proprio import: mascarar CPF/CNPJ/telefone. Na demo
 // publica vale sempre; no uso local a pessoa decide (perde fidelidade do texto).
 const REDACT_PII = process.env.REDACT_PII === '1';
+
+// Quantos proxies existem na frente (1 no Render, 0 em uso local). Define qual
+// entrada do X-Forwarded-For e confiavel; ver src/net.ts. Validado no boot.
+let TRUST_PROXY_HOPS = 1;
 
 function safeEqual(a: string, b: string): boolean {
   // hash antes de comparar: timingSafeEqual exige o mesmo tamanho
@@ -146,21 +151,37 @@ function sessionScope(req: IncomingMessage, res: ServerResponse): Scope {
   return { sessionHash: hashSession(sid) };
 }
 
-/** IP do cliente atras do proxy; sem header, cai no socket (uso local/teste). */
+/** IP do cliente: o header so vale quando TRUST_PROXY_HOPS diz quantos proxies existem. */
 function clientIp(req: IncomingMessage): string {
-  const forwarded = String(req.headers['x-forwarded-for'] ?? '').split(',')[0]?.trim();
-  return forwarded || String(req.socket.remoteAddress ?? '');
+  const forwarded = req.headers['x-forwarded-for'] as string | undefined;
+  return clientIpFrom(forwarded, String(req.socket.remoteAddress ?? ''), TRUST_PROXY_HOPS);
 }
 
 const rateBuckets = new Map<string, { count: number; reset: number }>();
 let lastRetentionCleanup = 0;
+
+// teto de memoria: cada balde vive 60 s, entao o mapa so cresce de verdade sob
+// ataque; o teto evita crescer sem limite, sem zerar os contadores dos outros.
+const MAX_RATE_BUCKETS = 20_000;
+
+/** Remove baldes vencidos antes de criar um novo; o mapa fica limitado ao minuto corrente. */
+function pruneRateBuckets(now: number): void {
+  for (const [key, bucket] of rateBuckets) {
+    if (bucket.reset <= now) rateBuckets.delete(key);
+  }
+  if (rateBuckets.size < MAX_RATE_BUCKETS) return;
+  // Ataque com muitas chaves vivas ao mesmo tempo: limpar reinicia os contadores,
+  // mas mantem o processo vivo e sem crescimento ilimitado.
+  console.warn(`[lgpd] baldes de rate limit no teto (${rateBuckets.size}): reiniciando contadores`);
+  rateBuckets.clear();
+}
 
 /** Limite em memoria, sem dado pessoal: a chave e o hash da sessao. */
 function rateAllowed(key: string, limit: number): boolean {
   const now = Date.now();
   const current = rateBuckets.get(key);
   if (!current || current.reset <= now) {
-    if (rateBuckets.size > 2000) rateBuckets.clear();
+    if (rateBuckets.size >= MAX_RATE_BUCKETS) pruneRateBuckets(now);
     rateBuckets.set(key, { count: 1, reset: now + 60_000 });
     return true;
   }
@@ -263,6 +284,12 @@ const HOST = process.env.HOST || '127.0.0.1';
 
 // Antes de abrir o banco: configuracao insegura recusa subir e nao cria arquivo.
 if (isMain) {
+  try {
+    TRUST_PROXY_HOPS = parseTrustProxyHops(process.env.TRUST_PROXY_HOPS);
+  } catch (error) {
+    console.error(`recusando subir: ${error instanceof Error ? error.message : error}`);
+    process.exit(1);
+  }
   const reason = unsafeDeployReason(HOST, AUTH_ENABLED, PUBLIC_DEMO);
   if (reason) {
     console.error(`recusando subir: ${reason}`);

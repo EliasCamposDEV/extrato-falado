@@ -9,15 +9,22 @@ const MAX_IMAGE_PIXELS = 24_000_000;
 const MAX_TOTAL_BYTES = 24 * 1024 * 1024;
 
 /**
- * O que o OCR consegue processar sem estourar memoria, na ordem do PDF.
+ * O que o OCR consegue processar sem estourar memoria, na ordem do PDF, e
+ * quantas imagens ficaram de fora (para o recibo nao fingir que leu tudo).
  *
  * Separado de `ocrImages` para testar os tetos sem carregar o tesseract.
  * Imagem sem SOF legivel fica de fora: o worker nao teria como saber o
  * tamanho real antes de alocar.
  */
-export function selectOcrImages(images: Uint8Array[]): Uint8Array[] {
+export interface OcrSelection {
+  images: Uint8Array[];
+  /** imagens que o OCR nao vai ler: grandes demais, sem SOF ou acima do teto */
+  skipped: number;
+}
+
+export function selectOcrImages(images: Uint8Array[]): OcrSelection {
   let totalBytes = 0;
-  return images
+  const usable = images
     .filter((image) => image.length > 0 && image.length <= MAX_IMAGE_BYTES)
     .filter((image) => {
       const size = jpegSize(image);
@@ -27,4 +34,5 @@ export function selectOcrImages(images: Uint8Array[]): Uint8Array[] {
       return true;
     })
     .slice(0, MAX_OCR_IMAGES);
+  return { images: usable, skipped: images.length - usable.length };
 }

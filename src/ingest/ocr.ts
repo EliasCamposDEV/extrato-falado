@@ -7,6 +7,12 @@ import { selectOcrImages } from './imageFilter.ts';
 // O Docker baixa o traineddata no build, entao OCR local/deploy leva ~5 s por imagem.
 const OCR_TIMEOUT_MS = Number(process.env.OCR_TIMEOUT_MS) || 45_000;
 
+export interface OcrResult {
+  text: string;
+  /** imagens do PDF que o OCR nao leu (tamanho, pixels ou teto de paginas) */
+  skipped: number;
+}
+
 /**
  * Extrato que e so imagem (a Caixa exporta assim: um print dentro do PDF) nao
  * tem camada de texto, entao o unico caminho e OCR. O idioma `por` baixa o
@@ -15,11 +21,11 @@ const OCR_TIMEOUT_MS = Number(process.env.OCR_TIMEOUT_MS) || 45_000;
  * OCR roda fora do processo principal (worker) e pode demorar: os limites
  * abaixo evitam que um arquivo grande ou ilegivel prenda o servidor.
  */
-export async function ocrImages(images: Uint8Array[]): Promise<string> {
-  const usable = selectOcrImages(images);
+export async function ocrImages(images: Uint8Array[]): Promise<OcrResult> {
+  const { images: usable, skipped } = selectOcrImages(images);
   if (usable.length === 0) {
     if (images.length > 0) throw new Error('as imagens do PDF sao grandes demais para OCR');
-    return '';
+    return { text: '', skipped: 0 };
   }
 
   const cachePath = process.env.OCR_CACHE_DIR ?? join(process.cwd(), 'data', 'ocr');
@@ -44,7 +50,7 @@ export async function ocrImages(images: Uint8Array[]): Promise<string> {
       );
     });
 
-    return await Promise.race([recognize, timeout]);
+    return { text: await Promise.race([recognize, timeout]), skipped };
   } finally {
     if (timer) clearTimeout(timer);
     await worker.terminate();

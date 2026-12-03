@@ -10,6 +10,8 @@ export interface PdfExtract {
   corrections: number;
   /** conta que o proprio extrato declara ("Conta 0755 / 1288..."); vence o nome do arquivo */
   accountHint: string | null;
+  /** imagens que o OCR nao leu: o extrato pode estar incompleto */
+  ocrSkipped?: number;
 }
 
 const NOTHING: PdfExtract = {
@@ -899,6 +901,10 @@ async function parsePdfDocumentText(text: string, buffer: Uint8Array): Promise<P
 
   const { ocrImages } = await import('./ocr.ts');
   const recognized = await ocrImages(images);
-  const fromOcr = parseCaixaText(recognized);
-  return { ...(fromOcr.rows.length > 0 ? fromOcr : parseBbText(recognized)), via: 'ocr' };
+  const fromOcr = parseCaixaText(recognized.text);
+  return {
+    ...(fromOcr.rows.length > 0 ? fromOcr : parseBbText(recognized.text)),
+    via: 'ocr',
+    ocrSkipped: recognized.skipped || undefined,
+  };
 }

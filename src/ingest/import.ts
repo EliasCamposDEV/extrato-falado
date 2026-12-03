@@ -33,6 +33,8 @@ export interface ImportResult {
   month: string;
   /** 'ocr' quando o PDF era so imagem e o texto veio do reconhecimento */
   via?: 'texto' | 'ocr';
+  /** imagens do PDF que o OCR nao leu (teto de paginas/tamanho): importacao parcial */
+  ocrSkipped?: number;
   /** valores que o OCR nao leu e foram recuperados pela diferenca de saldo */
   ocrCorrections?: number;
   reportedBalanceCents?: number | null;
@@ -148,6 +150,7 @@ export async function importPdf(
     ...persist(db, doc.rows, resolved, importSource, 'pdf', doc.saldoFinalCents, doc.saldoAnteriorCents, invoiceMonth, options.redactPii),
     via: doc.via,
     ocrCorrections: doc.corrections,
+    ocrSkipped: doc.ocrSkipped,
   };
 }
 

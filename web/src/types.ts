@@ -164,6 +164,7 @@ export interface ImportResult {
   account?: string;
   via?: 'texto' | 'ocr';
   ocrCorrections?: number;
+  ocrSkipped?: number;
   month: string;
   summary: MonthSummary;
   transfers?: number;

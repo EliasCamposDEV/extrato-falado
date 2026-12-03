@@ -179,6 +179,8 @@ Cada navegador recebe um cookie anônimo de 30 dias e o servidor guarda só o SH
 
 O limite de requisições é contado por sessão e, em paralelo, por IP (300/min), então apagar o cookie não zera o balde. O IP vem da entrada do `X-Forwarded-For` escrita pelo proxy, na posição definida por `TRUST_PROXY_HOPS`, e não da primeira, que o cliente controla. A purga de `RETENTION_DAYS` (padrão 30 dias) roda em qualquer modo, no máximo uma vez por hora, e só alcança registros com `session_hash`; dados locais sem sessão dependem de `POST /api/reset` ou exclusão manual.
 
+Na demo, importação, edição do extrato, orçamentos e recorrências respondem `403`. `/api/reset` (fora da demo) aceita `imported`, `sample` e `all`; modo inválido recebe `400`. Dados importados não são isolados por sessão e não entram em `/api/me`.
+
 Com `PLANNER=openai`, a pergunta sanitizada (até 300 caracteres) e a data de hoje podem ser enviados ao provedor configurado em `.env.example`; o histórico da consulta não vai, e nenhum lançamento ou valor é enviado. Por padrão, o planner heurístico roda offline e nada sai da máquina.
 
 Documentação: [aviso completo](docs/PRIVACIDADE.md) · [versão HTML](https://extrato-falado.onrender.com/privacidade.html) · [ROPA](docs/ROPA.md) · [RIPD](docs/RIPD.md) · [incidentes](docs/INCIDENTES.md) · [checklist](docs/CHECKLIST-PRIVACIDADE.md).

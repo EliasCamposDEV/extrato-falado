@@ -1531,6 +1531,7 @@ test('open finance: sync fica no escopo da sessao e nao vaza para outra', async 
   const removed = await ofSessionCall('/api/me', { method: 'DELETE' }, SESSION_A);
   assert.equal(removed.status, 200);
   assert.ok(removed.body.removed.transactions >= 2, JSON.stringify(removed.body.removed));
+  assert.equal(removed.body.removed.of_items, 1, JSON.stringify(removed.body.removed));
 
   const afterA = await ofSessionCall(`/api/summary?${range}`, undefined, SESSION_A);
   const afterB = await ofSessionCall(`/api/summary?${range}`, undefined, SESSION_B);
@@ -1539,6 +1540,23 @@ test('open finance: sync fica no escopo da sessao e nao vaza para outra', async 
 
   const itemsA = await ofSessionCall('/api/openfinance/items', undefined, SESSION_A);
   assert.ok(!itemsA.body.items.some((item: any) => item.id === itemB.body.id), 'a conexao da outra sessao nao aparece');
+});
+
+test('open finance: duas sessoes registram a mesma conexao sem ver a da outra', async () => {
+  const itemA = await ofSessionPost('/api/openfinance/items', { externalId: 'item-compartilhado' }, SESSION_A);
+  const itemB = await ofSessionPost('/api/openfinance/items', { externalId: 'item-compartilhado' }, SESSION_B);
+  assert.equal(itemA.status, 201, JSON.stringify(itemA.body));
+  assert.equal(itemB.status, 201, JSON.stringify(itemB.body));
+  assert.notEqual(itemA.body.id, itemB.body.id);
+
+  const duplicateA = await ofSessionPost('/api/openfinance/items', { externalId: 'item-compartilhado' }, SESSION_A);
+  assert.equal(duplicateA.status, 409, 'a mesma sessao nao registra o mesmo item duas vezes');
+
+  const listA = await ofSessionCall('/api/openfinance/items', undefined, SESSION_A);
+  const listB = await ofSessionCall('/api/openfinance/items', undefined, SESSION_B);
+  assert.deepEqual(listA.body.items.map((item: any) => item.id), [itemA.body.id]);
+  assert.ok(listB.body.items.some((item: any) => item.id === itemB.body.id), 'a conexao da sessao B esta na sua lista');
+  assert.ok(!listB.body.items.some((item: any) => item.id === itemA.body.id), 'a conexao da sessao A nao vaza para a B');
 });
 
 test('open finance: registrar a mesma conexao duas vezes responde 409', async () => {

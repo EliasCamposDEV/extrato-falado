@@ -31,6 +31,7 @@ import { guessAccount } from '../src/ingest/account.ts';
 import { invoiceMonthFromText, looksLikeCardStatement, normalizeInvoiceMonth, parseInstallment, stripInstallment } from '../src/domain/invoice.ts';
 import { invoices, summary, transactions as listStatement } from '../src/stats.ts';
 import { redactDescription, deleteExpiredSessionData, ensurePrivacyTables } from '../src/privacy.ts';
+import { createItem, ensureOpenFinanceTables, listItems } from '../src/openfinance/store.ts';
 import { createManualEntry, createRecurringTemplate, listManualEntries, listManualWithVirtual, manualSummary, manualTotalsAndCategories } from '../src/manual.ts';
 
 const TODAY = '2026-11-14';
@@ -1053,6 +1054,43 @@ test('migracao: banco antigo ganha session_hash e convive com fitid igual em out
 
     assert.equal(countTransactions(db), 1, 'a linha antiga continua global');
     assert.equal(countTransactions(db, a), 2, 'a sessao ve a global e a propria');
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test('migracao: indice global de of_items vira unico por sessao', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'of-items-mig-'));
+  const file = join(dir, 'antigo.db');
+  const old = new DatabaseSync(file);
+  old.exec(`CREATE TABLE of_items (
+    id TEXT PRIMARY KEY,
+    session_hash TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    external_id TEXT NOT NULL,
+    label TEXT,
+    status TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_sync_at TEXT,
+    revoked_at TEXT
+  )`);
+  old.exec('CREATE UNIQUE INDEX ux_of_items_external ON of_items (provider, external_id)');
+  old.prepare(`INSERT INTO of_items (id, session_hash, provider, external_id, status, created_at)
+    VALUES ('legado', ?, 'pluggy', 'item-1', 'ready', ?)`).run('a'.repeat(64), new Date().toISOString());
+  old.close();
+
+  const db = openDb(file);
+  try {
+    ensureOpenFinanceTables(db);
+    const b = createItem(db, 'b'.repeat(64), 'pluggy', 'item-1');
+    assert.equal(b.externalId, 'item-1');
+    assert.equal(listItems(db, 'b'.repeat(64))[0]!.id, b.id);
+    assert.equal(listItems(db, 'a'.repeat(64))[0]!.id, 'legado', 'a conexao antiga continua com a sessao dela');
+
+    const indexes = db.prepare('PRAGMA index_list(of_items)').all() as { name: string; unique: number }[];
+    assert.ok(indexes.some((i) => i.unique && i.name === 'ux_of_items_scope'));
+    assert.ok(!indexes.some((i) => i.name === 'ux_of_items_external'));
   } finally {
     db.close();
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { openDb, countTransactions } from '../src/db.ts';
 import { accountLabel, toParsedRows, type OfTransaction } from '../src/ingest/openfinance.ts';
 import { importRows } from '../src/ingest/import.ts';
+import { createItem, deleteItemsForSession, ensureOpenFinanceTables, getItem, listItems } from '../src/openfinance/store.ts';
 import type { ImportRow } from '../src/ingest/types.ts';
 
 const sampleAccount = {
@@ -240,4 +241,24 @@ test('importRows com invoiceMonth por linha grava invoice_month diferente por tr
   assert.equal(stored[0]!.invoice_month, '2026-10');
   assert.equal(stored[1]!.invoice_month, '2026-10');
   assert.equal(stored[2]!.invoice_month, '2026-11');
+});
+
+test('of_items: duas sessoes registram o mesmo item e cada uma ve so a propria conexao', () => {
+  const db = openDb(':memory:');
+  ensureOpenFinanceTables(db);
+  const a = 'a'.repeat(64);
+  const b = 'b'.repeat(64);
+
+  const itemA = createItem(db, a, 'pluggy', 'item-compartilhado');
+  const itemB = createItem(db, b, 'pluggy', 'item-compartilhado');
+  assert.notEqual(itemA.id, itemB.id);
+  assert.throws(() => createItem(db, a, 'pluggy', 'item-compartilhado'), /ja registrada/);
+
+  assert.deepEqual(listItems(db, a).map((item) => item.id), [itemA.id]);
+  assert.deepEqual(listItems(db, b).map((item) => item.id), [itemB.id]);
+  assert.equal(getItem(db, itemA.id, b), null, 'o id interno de uma sessao nao abre a conexao da outra');
+
+  assert.equal(deleteItemsForSession(db, a), 1);
+  assert.deepEqual(listItems(db, a), []);
+  assert.deepEqual(listItems(db, b).map((item) => item.id), [itemB.id]);
 });

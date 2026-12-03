@@ -233,7 +233,7 @@
           <strong>Resumo para quem está com pressa.</strong> Esta é uma demonstração aberta, com dados fictícios e
           sem cadastro. Você não pode enviar seu extrato bancário: apenas consultar o exemplo e anotar lançamentos
           manuais, que ficam separados por sessão e expiram em 30 dias. Para analisar um extrato real, instale o
-          projeto na sua própria máquina. Atualizado em 22 de novembro de 2026.
+          projeto na sua própria máquina. Atualizado em 3 de dezembro de 2026.
         </p>
 
         <section id="controlador">
@@ -254,6 +254,7 @@
             <li>Os lançamentos que você adiciona manualmente: descrição, valor, data, categoria e etiquetas.</li>
             <li>O registro de que você leu e aceitou este aviso, com data e hora, e se autorizou o uso de inteligência artificial.</li>
             <li>Um número aleatório de sessão, guardado no seu navegador, que separa seus lançamentos dos de outras pessoas.</li>
+            <li>Conexões de banco feitas pelo widget de Open Finance, quando o recurso estiver disponível: id da conexão no agregador, nome da conta, status e datas. A senha do banco é digitada no widget e não passa por este site.</li>
           </ul>
           <p>
             Na demonstração não enviamos arquivos: o extrato que aparece na tela é fictício. Se você instalar o
@@ -272,6 +273,7 @@
             <li>Para responder sua pergunta e mostrar como a conta foi feita, para você poder conferir.</li>
             <li>Para guardar os lançamentos que você anotou e separá-los dos de outros visitantes.</li>
             <li>Para lembrar que você aceitou este aviso e respeitar sua escolha sobre inteligência artificial.</li>
+            <li>Para trazer o extrato do banco quando você conecta uma conta pelo widget de Open Finance e pede para sincronizar, se o recurso estiver disponível.</li>
             <li>Para proteger o site contra uso abusivo e manter tudo funcionando.</li>
           </ul>
           <p class="small">
@@ -324,6 +326,11 @@
               <strong>Arquivos locais:</strong> quando o projeto é usado na sua máquina, o reconhecimento de texto
               em PDFs acontece no próprio computador, sem envio a terceiros.
             </li>
+            <li>
+              <strong>Agregador de Open Finance (fora da demonstração):</strong> ao conectar uma conta, a senha do
+              banco é digitada dentro do widget da Pluggy, que fala direto com o agregador; o site nunca recebe essa
+              senha. O agregador devolve o id da conexão, os dados da conta e os lançamentos do período sincronizado.
+            </li>
           </ul>
           <p>
             Para proteger transferências para o exterior, a lei prevê o uso de cláusulas contratuais padrão
@@ -342,6 +349,7 @@
                 <tr><td>Anotações manuais e registro do seu aceite</td><td>Até 30 dias; depois são apagados automaticamente</td></tr>
                 <tr><td>Cookie de sessão</td><td>Até 30 dias</td></tr>
                 <tr><td>Arquivos importados em instâncias locais</td><td>Até você apagar ou até o banco ser reiniciado</td></tr>
+                <tr><td>Conexões de Open Finance (id, nome da conta, status e datas)</td><td>Na demonstração, até 30 dias; fora dela, até você revogar, apagar seus dados ou reiniciar o banco</td></tr>
                 <tr><td>Registros técnicos sem dados pessoais</td><td>Só enquanto necessários para operar o site</td></tr>
               </tbody>
             </table>

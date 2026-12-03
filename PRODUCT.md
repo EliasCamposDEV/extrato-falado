@@ -38,7 +38,7 @@ Demo pública de portfólio, aberta em desktop e celular, muitas vezes sem inter
 - Planner heurístico roda sem chave de API; planner LLM é opcional e devolve `fora do escopo` quando não entende.
 - Intents suportados: soma, contagem, média, ranking e listagem, com filtros de período, categoria, estabelecimento, direção e faixa de valor.
 - Dinheiro sempre em centavos inteiros; SQL sempre parametrizado.
-- Sem contas de usuário, sem sincronização, sem Open Finance.
+- Sem contas de usuário e sem sincronização contínua. Open Finance existe como conexão manual pelo widget da Pluggy, registrada uma vez por banco e sincronizada quando a pessoa pede; sem credenciais do agregador no servidor, fica desligado.
 
 ## Evidence on Hand
 

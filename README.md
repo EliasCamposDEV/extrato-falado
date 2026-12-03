@@ -77,6 +77,7 @@ A demo abre no último mês completo e já mostra a resposta com o SQL ao lado, 
 - **A prova é uma camada.** A folha translúcida sobre a página traz o SQL executado, os parâmetros, o planner, o tempo, `0 tokens somados` e o `QuerySpec` completo.
 - **Troca de mês pela lombada.** As abas mudam o extrato inteiro: resumo, consulta padrão e lista de lançamentos. Os campos `de`/`até` recortam qualquer intervalo; `mês todo` volta para as abas.
 - **Importa o seu arquivo.** CSV, OFX ou PDF de Nubank, Caixa, BB, PicPay e Santander, com OCR quando o PDF é imagem. A conta sai do próprio arquivo e pode ser corrigida no campo `conta do arquivo`; a fatura de cartão tem um campo `fatura`, e o parcelamento entra no recibo. Arquivo que não é extrato é recusado sem apagar o que já estava carregado. Os lançamentos ficam no SQLite do servidor (`data/extrato.db` no uso local, `/data/extrato.db` no container). Na demo pública, a importação não está disponível.
+- **Conecta o banco pelo widget.** Na seção Open Finance, o botão abre o widget da Pluggy; a senha do banco é digitada lá, não nesta página. Ao concluir, o widget entrega o id da conexão criada e o registro acontece na hora, sem código para copiar. A partir daí, `sincronizar` puxa o último ano por conta.
 - **Exporta.** O botão `exportar PDF` gera um super extrato com capa, resumo geral, resumo por conta, lançamentos por data com subtotal por mês e total geral. A folha de prova baixa a pergunta, a resposta, o número, o SQL, os parâmetros e o `QuerySpec`, sem replanejar.
 - **Continua a conversa.** O chip `e no mês anterior?` refaz a consulta no mês anterior ao da pergunta, herdando intenção e filtros.
 - **Explica e corrige.** Cada lançamento tem `?` (por que essa categoria?), `↔` (transferência interna) e `↩` (estorno). A marcação manual sobrevive a uma nova detecção automática.
@@ -103,8 +104,8 @@ O cliente só formata o que a API devolve. Nenhuma soma acontece no navegador.
 | `POST /api/ask` | pergunta → `QuerySpec`, SQL, parâmetros, número e resposta; aceita `invoice` para amarrar a fatura |
 | `POST /api/import` | CSV/OFX em texto ou PDF em base64, com recibo; `account`, `kind` (`card`/`account`) e `invoiceMonth` são opcionais |
 | `POST /api/reset` | `imported` (padrão) apaga só as transações importadas, `sample` restaura a amostra e `all` apaga todas as tabelas; modo inválido recebe `400` |
-| `POST /api/openfinance/connect` | token de conexão do agregador (Pluggy). Fora da demo e só com credenciais configuradas |
-| `GET/POST /api/openfinance/items` | lista as conexões da sessão (sem o id do agregador) ou registra uma pelo `externalId`; duplicata recebe `409` |
+| `POST /api/openfinance/connect` | token efêmero para o widget do agregador (Pluggy). Fora da demo, só com credenciais configuradas e no máximo 20 por minuto |
+| `GET/POST /api/openfinance/items` | lista as conexões (sem o id do agregador) ou registra a que o widget devolveu pelo `externalId`; duplicata recebe `409`, limite de 10 por minuto |
 | `POST /api/openfinance/items/:id/sync` | busca as transações do último ano, converte e importa por conta; reimportar não duplica. Limite de 6 por minuto |
 | `DELETE /api/openfinance/items/:id` | revoga a conexão no agregador e localmente; responde `204` |
 | `POST/DELETE /api/consent` | registra ou retira o consentimento da sessão (`privacy`, `over18`, `shareNotice`, `llm`) |
@@ -112,6 +113,27 @@ O cliente só formata o que a API devolve. Nenhuma soma acontece no navegador.
 | `GET /api/export/pdf` | super extrato com o mesmo recorte da tela (`?month=` ou `?from=&to=`, mais `source`/`account`/`includeInternal`) |
 | `POST /api/export/proof` | folha de prova a partir da spec exibida, sem replanejar |
 | `POST /api/spec-check` | valida uma spec crua (modo "ver filtro") |
+
+### Open Finance: o widget e o que fica no servidor
+
+A conexão com o banco não é copiada de lugar nenhum. O caminho é:
+
+1. O botão `conectar conta pelo banco` chama `POST /api/openfinance/connect`. O servidor autentica na Pluggy com as credenciais da aplicação e devolve um **connect token** efêmero.
+2. O navegador carrega o script do widget sob demanda (`web/src/lib/pluggyWidget.ts`, versão fixa) e o abre com esse token. Banco, senha e MFA são resolvidos dentro do widget: esta página não vê nem guarda nada disso. O token vive só em memória, nunca em `localStorage`, cookie, URL ou log.
+3. Ao concluir, o widget dispara `onSuccess` com o id do item criado. O front manda esse id para `POST /api/openfinance/items`, que consulta o agregador, grava status e rótulo da conta e devolve a conexão **sem o `external_id`** — daí em diante a API só trabalha com o id interno.
+4. `sincronizar` (`POST /api/openfinance/items/:id/sync`) busca o último ano de cada conta, normaliza e importa; reimportar não duplica.
+
+**Credenciais continuam no servidor.** `PLUGGY_CLIENT_ID` e `PLUGGY_CLIENT_SECRET` só são lidas no processo Node. Sem elas, `connect`, o `POST` de items, o sync e a revogação respondem `501` (com mensagem de tela, sem citar variável de ambiente) e a seção avisa que o Open Finance não está disponível. Listar conexões continua funcionando, porque só lê o SQLite local.
+
+**CSP.** O widget precisa de três origens da Pluggy, liberadas exatamente assim em `SECURITY_HEADERS` (`src/server.ts`); o resto da política segue `'self'`:
+
+| Diretiva | Origem | Para quê |
+|---|---|---|
+| `script-src` | `https://cdn.pluggy.ai` | o script do widget, carregado sob demanda |
+| `frame-src` | `https://connect.pluggy.ai` | o iframe em que o banco é escolhido e a senha é digitada |
+| `connect-src` | `https://api.pluggy.ai` | chamadas do widget à API do agregador |
+
+Trocar de agregador é trocar as origens aqui, o ramo do provedor em `web/src/lib/pluggyWidget.ts` e o `OfProvider` do servidor. Se o widget abrir em branco, a origem que falta aparece na violação de CSP do console.
 
 ## Rodando
 
@@ -168,7 +190,7 @@ docker run -d --name extrato -p 8787:8787 \
 | `REDACT_PII=1` | mascara CPF, CNPJ, RG, e-mail, telefone e sequências longas de dígitos na importação. Na demo pública vale sempre; no uso local é opcional porque altera a descrição original |
 | `TRUST_PROXY_HOPS=1` | quantos proxies existem na frente do app (padrão 1, o caso do Render). Define qual entrada do `X-Forwarded-For` conta como IP do cliente no rate limit; `0` ignora o header e usa o socket. Valor inválido derruba o boot |
 | `DATA_PERSISTENT=true` | desliga o modo efêmero quando `EXTRATO_DB` está sob `/data`: o banco sobrevive a reinícios |
-| `PLUGGY_CLIENT_ID` / `PLUGGY_CLIENT_SECRET` | credenciais do agregador de Open Finance. Sem elas as rotas `/api/openfinance/*` respondem `501` e nada mais muda |
+| `PLUGGY_CLIENT_ID` / `PLUGGY_CLIENT_SECRET` | credenciais do agregador de Open Finance, usadas só no servidor para emitir o token do widget. Sem elas o botão de conectar avisa que o Open Finance não está disponível e as rotas de conexão respondem `501` |
 | `PLUGGY_BASE_URL` | base da API do agregador (padrão `https://api.pluggy.ai`); útil para apontar um stub |
 
 O cliente HTTP do Pluggy (`src/openfinance/pluggy.ts`) segue a documentação pública do v2 e **não foi exercitado contra a API real**: os testes usam um servidor falso. Confirme rotas e campos antes de usar em produção. Tudo que decide formato de lançamento fica em `src/ingest/openfinance.ts`, que é testado de verdade.
@@ -246,7 +268,7 @@ Para medir o planner LLM, copie `.env.example` para `.env`, defina `PLANNER=open
 
 - O planner heurístico ignora termo desconhecido: "gastei em outubro com foguete" responde o total de outubro. O planner LLM devolve `fora do escopo`. É o custo de rodar offline.
 - A categorização não é perfeita, então o detalhamento por categoria é aproximado. Pela interface dá para corrigir a categoria de um lançamento e aplicar ao estabelecimento.
-- A importação de arquivo é manual (CSV, OFX, PDF). Open Finance entra por um agregador (Pluggy) atrás de `PLUGGY_CLIENT_ID`/`PLUGGY_CLIENT_SECRET`; sem elas a integração fica desligada e as rotas respondem `501`. O cliente HTTP ainda não foi verificado contra a API real.
+- A importação de arquivo é manual (CSV, OFX, PDF); Open Finance é o outro caminho, pelo widget da Pluggy. Ele depende de `PLUGGY_CLIENT_ID`/`PLUGGY_CLIENT_SECRET` no servidor: sem elas a seção avisa que o Open Finance não está disponível e as rotas de conexão respondem `501`. Nem o cliente HTTP nem o caminho completo do widget foram verificados contra a API real — isso exige credenciais de verdade.
 - Sincronização de cartão não amarra a fatura: sem o endpoint de faturas, `invoice_month` fica nulo e o recorte é por data da compra.
 - Transferências internas são detectadas por heurística (mesmo valor, sinais opostos, contas diferentes e estabelecimentos relacionados). Casos ambíguos ainda escapam.
 - "Média" usa valor absoluto.

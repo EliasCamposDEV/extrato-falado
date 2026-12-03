@@ -1,12 +1,14 @@
 # RIPD: Relatório de Impacto à Proteção de Dados Pessoais
 
-Projeto: Extrato Falado · Versão: 1 · Atualização: 1 de dezembro de 2026 · Responsável pela revisão: controlador (contato: eliascamposdev@gmail.com; [aviso de privacidade](PRIVACIDADE.md))
+Projeto: Extrato Falado · Versão: 2 · Atualização: 3 de dezembro de 2026 · Responsável pela revisão: controlador (contato: eliascamposdev@gmail.com; [aviso de privacidade](PRIVACIDADE.md))
 
 ## 1. Descrição do tratamento
 
 O Extrato Falado é um chat em português sobre extrato bancário. Fora da demo, é possível importar CSV/OFX/PDF, definir orçamentos e recorrências; na demo o visitante apenas consulta e registra lançamentos manuais. O planner é heurístico e offline por padrão; com `PLANNER=openai` e autorização `llm`, ele usa um provedor externo apenas para traduzir a pergunta em `QuerySpec`. Os números são sempre calculados pelo SQLite.
 
 A demo pública em <https://extrato-falado.onrender.com> roda no Render (plano free, Oregon/EUA). A demo é ativada por `PUBLIC_DEMO=1`; fora dela (desenvolvimento local e testes), nada muda. Não há cadastro de usuário, analytics, telemetria nem fontes remotas de dados. O OCR com `tesseract.js` é local e o modelo `por.traineddata` é baixado no build do Docker.
+
+Fora da demo, e com `PLUGGY_CLIENT_ID`/`PLUGGY_CLIENT_SECRET` configurados, também é possível conectar um banco pelo widget da Pluggy: o servidor emite um token de conexão, a senha e o MFA são digitados dentro do widget (a página nunca os recebe) e o agregador devolve o id da conexão, os dados da conta e os lançamentos do período sincronizado. O app guarda o id do item, o rótulo, o status e as datas; o id nunca é devolvido pela API.
 
 Os dados e as finalidades estão detalhados em [PRIVACIDADE.md](PRIVACIDADE.md) e [ROPA.md](ROPA.md).
 
@@ -40,6 +42,7 @@ Alternativa menos impactante recomendada ao visitante: usar a demo apenas para c
 | R-6 | Acesso indevido à sessão de outro visitante | Médio | Baixa | Cookie `HttpOnly`/`Secure`/`SameSite=Lax`; hash SHA-256 no servidor; isolamento por sessão para registros manuais |
 | R-7 | Dado sensível por inferência (art. 5, II e art. 11, §1º) presente em descrição importada | Alto | Baixa | O banner não coleta consentimento específico para dado sensível; a orientação é não importar esse arquivo |
 | R-8 | Consentimento inválido por informação insuficiente ou ausência de prova | Médio | Baixa | Banner bloqueia os manuais; registro com timestamp em `consents`; aviso precisa ser mantido atualizado |
+| R-9 | Credencial bancária e token de conexão manipulados na página ou por terceiro | Alto | Baixa | O Open Finance só existe fora da demo, com agregador configurado; a senha é digitada no widget da Pluggy, o token vive só em memória e a CSP libera apenas as três origens do agregador |
 
 ## 4. Mitigações: implementado x pendente
 
@@ -53,6 +56,7 @@ Alternativa menos impactante recomendada ao visitante: usar a demo apenas para c
 | R-4, R-6 | `/api/health` sem contagens/contas/fontes na demo, `publicDemo: true` e `ephemeral` calculado; rate limit de 30 consultas/min, 120 requisições/min por hash de sessão e 300/min por IP (em memória, sem log); eventos sem dados pessoais em log; aviso sobre PDFs e erros |
 | R-5 | TTL de 30 dias (`RETENTION_DAYS`) para registros com `session_hash`, com purga automática em qualquer modo; dados locais sem sessão dependem de ação manual. `/api/reset`: padrão `imported` remove só transações importadas, `sample` restaura a amostra e `all` cobre todas as tabelas |
 | R-8 | Banner de consentimento com `privacy`, `over18`, `shareNotice`, `llm`, registrado com timestamp; retirada por `DELETE /api/consent`; direitos via `GET/DELETE /api/me` |
+| R-9 | Token de conexão só na memória da página; widget em iframe do agregador para digitar a senha; `external_id` removido das respostas (`toPublicItem`); CSP restrita a `cdn.pluggy.ai`, `connect.pluggy.ai` e `api.pluggy.ai`; rate limit de 20/min no connect, 10/min no registro e 6/min no sync; credenciais do agregador só no servidor |
 
 ### Pendências do controlador
 
@@ -62,6 +66,7 @@ Alternativa menos impactante recomendada ao visitante: usar a demo apenas para c
 4. Definir e documentar prazo/critérios de retenção dos logs operacionais sem dados pessoais; o limite de requisições usa hash de sessão e IP apenas em memória, sem gravar nem logar o endereço.
 5. Para uso com extrato real, migrar para instância privada ou persistente com controle de acesso; a demo pública não aceita importação.
 6. Revisar PDFs exportados antes de compartilhá-los e orientar o visitante sobre o conteúdo replicado.
+7. Formalizar e verificar o instrumento com o agregador de Open Finance e documentar onde ele processa os dados; o app não guarda senha, mas a credencial é digitada dentro do widget dele. Confirmar também o contrato com o agregador antes de usar o recurso com dados reais.
 
 ## 5. Conclusão
 

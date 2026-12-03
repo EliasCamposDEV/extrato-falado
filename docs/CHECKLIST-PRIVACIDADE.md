@@ -5,7 +5,7 @@ Use antes de mexer em rotas, banco, interface ou textos LGPD. A regra é simples
 ## 1. Escopo do dado
 
 - [ ] O dado é da sessão ou global? Dados da sessão usam `session_hash` (cookie `extrato_sid` em HTTP, `__Host-extrato_sid` em HTTPS, com SHA-256). Dados importados são globais por instalação e **não** entram em `/api/me`.
-- [ ] Se entrou uma tabela nova, ela foi incluída em `sessionData`, `deleteSessionData` e, se for dado de sessão, em `deleteExpiredSessionData` (`src/privacy.ts`)?
+- [ ] Se entrou uma tabela nova, ela foi incluída em `sessionData`, `deleteSessionData` e, se for dado de sessão, em `deleteExpiredSessionData` (`src/privacy.ts`)? `of_items` e `consents` já estão nas três e em `clearAllUserData`.
 - [ ] Se for dado de sessão, a consulta filtra por `session_hash`? Rotas novas precisam passar o `scope` de `sessionScope(req, res)`.
 - [ ] Se for global, a documentação diz explicitamente que não é isolado por visitante?
 
@@ -13,6 +13,7 @@ Use antes de mexer em rotas, banco, interface ou textos LGPD. A regra é simples
 
 - [ ] A rota nova é leitura ou escrita do visitante? Escrita fora de manuais/consentimento deve continuar respondendo `403` pelo guard em `src/server.ts`.
 - [ ] Se a rota faz envio a terceiro, ela depende do consentimento `llm`? Sem ele, o planner heurístico permanece (`plannerFor`).
+- [ ] Rota que fala com o agregador de Open Finance continua respondendo `403` na demo e só aparece com credenciais no servidor?
 - [ ] Nenhuma rota nova cai em modo destrutivo com valor inválido: enumere os valores aceitos, recuse qualquer outro com `400` antes de qualquer `DELETE`/`UPDATE` amplo.
 - [ ] Nenhuma contagem, conta ou fonte do extrato vazou no `/api/health` da demo.
 - [ ] Com `HOST` não-loopback, o servidor só sobe com `APP_PASSWORD` ou `PUBLIC_DEMO=1` (`unsafeDeployReason` em `src/deploy.ts`)?
@@ -28,6 +29,7 @@ Use antes de mexer em rotas, banco, interface ou textos LGPD. A regra é simples
 ## 4. Documentação e interface
 
 - [ ] Aviso de privacidade (`docs/PRIVACIDADE.md`), ROPA, RIPD e a versão HTML (`web/public/privacidade.html`) concordam entre si e com o código.
+- [ ] Se um terceiro novo recebe dados (agregador de Open Finance, LLM), o compartilhamento entrou na seção 7 do aviso (md e HTML), no ROPA e no RIPD, com o que sai e o que nunca sai do app?
 - [ ] O e-mail de contato está correto: **eliascamposdev@gmail.com**.
 - [ ] Capitalização restrita à interface: código, comandos e nomes de arquivo permanecem minúsculos.
 - [ ] Nenhum travessão longo (U+2014) foi reintroduzido; meios-travessões (U+2013) de intervalo e código são permitidos.
@@ -45,3 +47,5 @@ Use antes de mexer em rotas, banco, interface ou textos LGPD. A regra é simples
 - A importação apaga a amostra (`source='sample'`) após um arquivo reconhecido, mas nunca apaga dado importado por causa de parâmetro inválido.
 - `source=all` é leitura ampla, não modo de exclusão.
 - O `/api/reset` não existe na demo (responde `403`), então a validação do modo só é observável fora dela.
+- O id do agregador (`external_id`) fica no banco mas nunca sai numa resposta: use `toPublicItem`, nunca a linha crua.
+- No Open Finance, a senha do banco é digitada dentro do widget da Pluggy; nada de formulário próprio para credencial, nem token em `localStorage`, cookie, URL ou log.

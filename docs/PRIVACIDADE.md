@@ -1,6 +1,6 @@
 # Aviso de privacidade: Extrato Falado
 
-Última atualização: 1 de dezembro de 2026.
+Última atualização: 3 de dezembro de 2026.
 
 > **Antes de usar a demo pública:** ela é compartilhada e roda no plano free do Render, nos Estados Unidos (Oregon). Nela não é possível importar arquivos nem editar o extrato: há só a amostra fictícia e os lançamentos manuais isolados por sessão. Se precisar analisar um extrato real, rode o projeto localmente e não o exponha em instância compartilhada.
 
@@ -24,6 +24,8 @@ Não há cadastro de usuário, senha ou/login: a associação entre visitante e 
 | Lançamentos de CSV/OFX/PDF importados | Arquivo enviado pelo visitante | Descrições, estabelecimentos (`merchants`), saldos, datas e valores |
 | Identificadores de conta | Conteúdo do arquivo | 4 dígitos no OFX; números mais completos em alguns PDFs |
 | Dados de terceiros dentro das descrições | Arquivos importados | Nomes e CPFs de terceiros aparecem em descrições de Caixa, BB, PicPay e Santander |
+| Conexões de Open Finance (fora da demo, com agregador configurado) | Widget do agregador Pluggy | Id do item no agregador, nome/rótulo da conta, status e datas de criação e última sincronização, na tabela `of_items`. O id nunca volta pela API; a senha do banco é digitada dentro do widget e não passa por este app |
+| Extrato sincronizado de Open Finance | Agregador contratado pelo controlador | Mesmos campos da importação de arquivo (descrições, datas, valores, identificadores de conta), por conta, quando a pessoa pede para sincronizar |
 | Lançamentos manuais | Formulário da interface | Descrição, tags, categoria, valor e data |
 | Orçamentos, recorrências e overrides de categoria | Formulários da interface (fora da demo) | Regras criadas pelo usuário local |
 | Registro de consentimento | `POST /api/consent` | `privacy`, `over18`, `shareNotice`, `llm` (booleano) e timestamp, gravados na tabela `consents` |
@@ -34,11 +36,14 @@ Na **demo pública** (ativada por `PUBLIC_DEMO=1`) não é possível importar ar
 
 Os dados ficam em SQLite: `data/extrato.db` no uso local e `/data/extrato.db` no container. No plano free do Render, a instância não tem disco persistente: os dados importados são descartados quando ela é reciclada.
 
+A seção de Open Finance não aparece na demo e todas as rotas `/api/openfinance/*` respondem `403` nela. Fora da demo, conectar um banco só funciona com `PLUGGY_CLIENT_ID` e `PLUGGY_CLIENT_SECRET` no servidor; sem elas a tela avisa que o recurso não está disponível.
+
 ## 3. Finalidades
 
 - Responder perguntas em português sobre o extrato, devolvendo o número apurado com o SQL, os parâmetros e o `QuerySpec` que o geraram.
 - Importar e organizar CSV/OFX/PDF, deduplicar lançamentos, conferir saldos e calcular resumos, comparações, orçamentos e faturas (fora da demo).
 - Registrar e manipular lançamentos manuais, mantendo os registros de cada visitante isolados na demo pública; recorrências e orçamentos ficam fora dela.
+- Trazer o extrato do banco pelo agregador de Open Finance, quando a pessoa conecta uma conta no widget e pede para sincronizar (fora da demo).
 - Limitar abuso (taxa de consultas e requisições) e manter a disponibilidade e a integridade do serviço.
 - Registrar consentimento e permitir a retirada e o exercício de direitos.
 
@@ -80,8 +85,9 @@ O banner não coleta uma autorização específica e destacada para dado sensív
 
 - **Render (hospedagem):** a demo pública roda no Render, região de Oregon, Estados Unidos, no plano free. Isso é uma transferência internacional de dados pessoais (art. 33 da LGPD).
 - **Provedor de LLM opcional:** com `PLANNER=openai`, a pergunta sanitizada (até 300 caracteres) e a data de hoje podem ser enviados a um provedor externo compatível com a API OpenAI. O histórico da consulta não é enviado, e nenhum lançamento, descrição ou valor sai da máquina. O `.env.example` traz exemplos com Groq, Gemini e OpenRouter. O uso por visitante depende do campo `llm` do consentimento. Por padrão, sem chave de API, o planner é heurístico e roda offline. Nenhum valor agregado passa pelo modelo: o SQLite é quem produz os números.
+- **Agregador de Open Finance (fora da demo):** quando você conecta uma conta, o servidor emite um token de conexão para o widget da Pluggy e a senha do banco é digitada dentro do widget, que fala direto com o agregador; este app nunca recebe nem guarda a senha. O agregador devolve o id da conexão, os dados da conta e os lançamentos do período sincronizado. O token fica só na memória da página, e a Política de Segurança de Conteúdo do app libera apenas `cdn.pluggy.ai` (script), `connect.pluggy.ai` (widget) e `api.pluggy.ai` (API do agregador).
 - **OCR:** `tesseract.js` processa PDFs-imagem localmente; o modelo de idioma é obtido no build da imagem Docker.
-- Não há outros compartilhamentos previstos, nem analytics/telemetria.
+- Fora os casos acima, não há outros compartilhamentos previstos, nem analytics/telemetria.
 
 A transferência para os Estados Unidos é amparada, como base contratual prevista na LGPD, pelas cláusulas-padrão da **Resolução CD/ANPD nº 19/2024** e por medidas complementares adequadas (art. 33, §2º). **A verificação, a formalização e a manutenção desses instrumentos com a Render e com eventuais provedores de LLM são de responsabilidade do controlador**; este aviso não afirma que já estejam assinados. A lista das entidades com as quais houve compartilhamento pode ser pedida pelo e-mail de contato (art. 18, VII).
 
@@ -94,6 +100,7 @@ A transferência para os Estados Unidos é amparada, como base contratual previs
 | Cookie `extrato_sid` / `__Host-extrato_sid` | 30 dias |
 | Hash da sessão (`session_hash`, SHA-256 do cookie) | Enquanto a sessão estiver ativa, observado o prazo dos registros associados |
 | Dados importados (transações, saldos, overrides etc.), apenas em instâncias com importação aberta | Até a instância ser reciclada ou até `POST /api/reset`. O modo padrão `imported` apaga só transações importadas; o modo `all` cobre todas as tabelas |
+| Conexões de Open Finance (`of_items`: id do agregador, rótulo, status, datas) | 30 dias na demo, junto com a sessão; fora dela, até revogar na tela, `DELETE /api/me` ou `POST /api/reset` no modo `all` |
 | Logs de eventos sem dados pessoais | Enquanto necessários à operação e à investigação de incidentes |
 
 Em uma instância com `EXTRATO_DB` sob `/data` e sem `DATA_PERSISTENT=true`, o campo `ephemeral` do `/api/health` indica que o banco é tratado como efêmero. Para apagar imediatamente os dados da sua sessão, use `DELETE /api/me`. Em instâncias onde a importação está disponível, `POST /api/reset` apaga o conteúdo compartilhado.
@@ -130,6 +137,8 @@ O atendimento é gratuito. Quando a solicitação não puder ser atendida de ime
 ## 11. Segurança (art. 46)
 
 Medidas adotadas: SQL parametrizado (a pergunta nunca entra na string SQL), bloqueio de importação/edição na demo, redutor de CPF/e-mail/telefone/números longos mantido como defesa em profundidade, cookies `HttpOnly` com `Secure` em HTTPS e `SameSite=Lax`, hashing SHA-256 de cookies, limites de tamanho de corpo, verificações de `Content-Type`, `Origin` e `Host` na API local, cabeçalhos de segurança nas respostas, isolamento de lançamentos manuais por sessão e rate limit em memória na demo (30 consultas/min e 120 requisições/min por hash de sessão). Eventos sem dados pessoais são registrados em log.
+
+No Open Finance, o token de conexão vive só na memória da página (nunca em `localStorage`, cookie, URL ou log), a senha do banco é digitada dentro do widget do agregador, o id do item não é devolvido pela API e cada uma das rotas de conexão tem limite próprio por minuto.
 
 Em `/api/health`, a demo pública omite contagens, contas e fontes, traz `publicDemo: true` e calcula `ephemeral` conforme a configuração do banco. Fora da demo, o endpoint conserva as informações de estado que a interface local usa.
 

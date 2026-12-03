@@ -1,8 +1,10 @@
 # ROPA: Registro de operações de tratamento
 
-Projeto: Extrato Falado · Atualização: 1 de dezembro de 2026 · Aviso de privacidade: [PRIVACIDADE.md](PRIVACIDADE.md)
+Projeto: Extrato Falado · Atualização: 3 de dezembro de 2026 · Aviso de privacidade: [PRIVACIDADE.md](PRIVACIDADE.md)
 
 As linhas abaixo descrevem o tratamento na **demo pública** (ativada por `PUBLIC_DEMO=1`). Nela a importação e a edição do extrato estão bloqueadas; sobram consulta, lançamentos manuais e consentimento. No uso local e nos testes nada muda: não há `extrato_sid`, não há consentimento obrigatório e a API escuta em loopback.
+
+O Open Finance (R10) só existe fora da demo e com agregador configurado no servidor: na demo o bloco `/api/openfinance/*` responde `403` e a seção nem aparece na interface.
 
 | ID | Finalidade / operação | Categorias de dados | Titulares | Base legal (art. 7 da LGPD) | Operadores / terceiros | Retenção | Segurança (art. 46) |
 |---|---|---|---|---|---|---|---|
@@ -14,11 +16,13 @@ As linhas abaixo descrevem o tratamento na **demo pública** (ativada por `PUBLI
 | R6 | Identificar a sessão e controlar abuso | Cookie `extrato_sid`/`__Host-extrato_sid` (hash SHA-256 no servidor), hash da sessão e IP (em memória) como chaves do limite, eventos sem dados pessoais | Visitante | Legítimo interesse (IX) | Render | Cookie: 30 dias; eventos: enquanto necessários à operação | `HttpOnly`, `Secure` em HTTPS, `SameSite=Lax`; rate limit de 120 requisições/min por hash de sessão e 300/min por IP, sem gravar nem logar o IP; `/api/health` sem contagens/contas/fontes na demo, com `publicDemo: true` |
 | R7 | Exportar PDFs (super extrato e folha de prova) | Descrições importadas, SQL, parâmetros, `QuerySpec`, resumos e saldos do recorte escolhido | Visitante; terceiros citados nas descrições | Consentimento (I) | Render (PDF gerado no servidor com PDFKit, sem persistência) | Enquanto o visitante mantiver o arquivo; a fonte segue R2/R3 | Atenção: o PDF replica descrições e detalhes da consulta; não compartilhar sem revisar. Risco residual documentado no RIPD |
 | R8 | Atender direitos do titular | Dados da sessão devolvidos por `GET /api/me`; consentimentos; confirmação de exclusão | Visitante da sessão | Obrigação legal (II); consentimento (I) quando aplicável | Render | Tempo necessário ao atendimento do pedido | `GET /api/me`, `DELETE /api/me`, `DELETE /api/consent`, `POST /api/reset`; canais de contato e prazos em PRIVACIDADE.md |
+| R10 | Conectar um banco pelo agregador de Open Finance e sincronizar o extrato (fora da demo, com agregador configurado) | Id do item no agregador (`of_items`), rótulo e status da conexão, datas de criação e última sincronização; token de conexão efêmero, só na memória da página; lançamentos devolvidos pelo agregador (descrições, datas, valores, identificadores de conta); senha e MFA do banco **não** passam pelo app | Titular da conta conectada; terceiros citados nas descrições | Contrato (V) no uso local solicitado; consentimento (I) quando o recurso existir em instância com demo | Pluggy (agregador de Open Finance); Render | Conexão: 30 dias na demo e, fora dela, até revogação na tela, `DELETE /api/me` ou `POST /api/reset` modo `all`; lançamentos seguem R2 | Senha digitada no widget do agregador, nunca no app; token só em memória (sem `localStorage`, cookie, URL ou log); id do agregador não sai na API (`toPublicItem`); CSP restrita a `cdn.pluggy.ai`, `connect.pluggy.ai` e `api.pluggy.ai`; limites de 20/min no connect, 10/min no registro e 6/min no sync |
 | R9 | Hospedar e manter disponível a aplicação | Todos os dados acima, em repouso no SQLite (`data/extrato.db` local; `/data/extrato.db` no container) | Todos os titulares acima | Consentimento (I) e legítimo interesse (IX) | Render (EUA, Oregon, plano free) | Dados importados até reciclagem da instância; sessão/consentimento 30 dias; banco efêmero quando `EXTRATO_DB` está sob `/data` sem `DATA_PERSISTENT=true` | Transferência internacional amparada nas cláusulas-padrão da Res. CD/ANPD nº 19/2024; **formalização e verificação contratuais são responsabilidade do controlador**; sem disco persistente no free, sem analytics e sem telemetria |
 
 ## Observações
 
-- As tabelas do SQLite são `transactions`, `account_balances`, `manual_entries`, `recurring_templates`, `budgets`, `category_overrides` e, na demo, `consents`.
+- As tabelas do SQLite são `transactions`, `account_balances`, `manual_entries`, `recurring_templates`, `budgets`, `category_overrides`, `of_items` e, na demo, `consents`.
+- `of_items` entra em `sessionData`, `deleteSessionData`, na purga de `RETENTION_DAYS` e em `clearAllUserData` (`src/privacy.ts`); o id do agregador fica no banco, mas nunca é devolvido pela API.
 - A demo não coleta dados importados: as rotas de importação, edição, orçamentos e recorrências respondem `403`. O isolamento por `extrato_sid` alcança lançamentos manuais e consentimentos.
 - Em instâncias com importação aberta, os dados importados **não** são isolados por sessão; `DELETE /api/me` remove só os registros da sessão, e `/api/reset` limpa a instância.
 - Os prazos de comunicação e os critérios de classificação de incidentes estão em [INCIDENTES.md](INCIDENTES.md).

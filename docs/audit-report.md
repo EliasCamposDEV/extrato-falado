@@ -105,7 +105,7 @@ Documentos em `docs/PRIVACIDADE.md`, `docs/ROPA.md`, `docs/RIPD.md`, `docs/CHECK
 
 1. Open Finance real: nao ha credenciais Pluggy validas no ambiente. Apenas o servidor falso e os testes de unidade foram exercitados. Validar campos, rotas e revogacao contra a API real antes de producao.
 2. E2E automatizado: nao foi adicionado um suite Playwright ao repositorio. A verificacao foi feita com automacao de navegador equivalente e evidencias visuais.
-3. OCR com PDF grande: nao foi exercitado com arquivo real de extrato escaneado. Os limites e timeout existem, mas o comportamento em producao depende do ambiente.
+3. OCR com PDF grande: exercitado com PDF sintetico de extrato escaneado no formato Caixa, com 1, 4 e 6 paginas e imagem de ate 24 MP. O OCR reconheceu o texto e o parse gerou lancamentos em menos de 5 s com timeout de 45 s; 6 paginas resultaram em 2 imagens ignoradas, conforme o teto de 4. Nao foi necessario ajustar limites ou timeout. Um extrato escaneado real ainda pode ter ruido de imagem e deve ser conferido em producao.
 4. Rate limit local: o modo local nao aplica rate limit. Isso e esperado para desenvolvimento, mas deve ser considerado em qualquer exposicao publica sem `PUBLIC_DEMO`.
 5. Acessibilidade formal: Lighthouse e axe-core executados em desktop e mobile; sem violacoes automaticas. A correcao aplicada foi o indicador de foco visivel em campos que usavam `outline: none`.
 

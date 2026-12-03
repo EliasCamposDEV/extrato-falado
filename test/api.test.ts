@@ -1,7 +1,7 @@
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer, request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,11 +16,14 @@ const LLM_PORT = PORT + 2;
 const LLM_BASE = `http://127.0.0.1:${LLM_PORT}`;
 const ENV_PORT = PORT + 3;
 const ENV_BASE = `http://127.0.0.1:${ENV_PORT}`;
+const HOP_PORT = PORT + 4;
+const HOP_BASE = `http://127.0.0.1:${HOP_PORT}`;
 
 let server: ChildProcess | null = null;
 let demoServer: ChildProcess | null = null;
 let llmServer: ChildProcess | null = null;
 let envServer: ChildProcess | null = null;
+let hopServer: ChildProcess | null = null;
 let llmStub: ReturnType<typeof createHttpServer> | null = null;
 let llmCalls = 0;
 let dataDir = '';
@@ -214,7 +217,13 @@ before(async () => {
     serverErrors += chunk.toString();
   });
 
-  for (const base of [BASE, DEMO_BASE, LLM_BASE, ENV_BASE]) {
+  // demo atras de dois proxies (CDN + host): o IP confiavel e a entrada do meio
+  hopServer = spawnServer(HOP_PORT, 'hop-test.db', { PUBLIC_DEMO: '1', TRUST_PROXY_HOPS: '2' });
+  hopServer.stderr?.on('data', (chunk: Buffer) => {
+    serverErrors += chunk.toString();
+  });
+
+  for (const base of [BASE, DEMO_BASE, LLM_BASE, ENV_BASE, HOP_BASE]) {
     let up = false;
     for (let attempt = 0; attempt < 100; attempt++) {
       try {
@@ -234,7 +243,7 @@ before(async () => {
 
 after(async () => {
   // no Windows o arquivo do SQLite continua travado até o processo morrer de fato
-  for (const child of [server, demoServer, llmServer, envServer]) {
+  for (const child of [server, demoServer, llmServer, envServer, hopServer]) {
     if (!child) continue;
     await new Promise<void>((resolve) => {
       child.once('exit', () => resolve());
@@ -1288,4 +1297,43 @@ test('config: sem senha e sem demo, host publico recusa subir antes de abrir o b
   clearTimeout(timer);
   assert.equal(code, 1);
   assert.match(stderr, /APP_PASSWORD/);
+});
+
+test('config: TRUST_PROXY_HOPS invalido recusa subir antes de abrir o banco', async () => {
+  const db = join(dataDir, 'hops-guard.db');
+  const child = spawn(process.execPath, ['--experimental-strip-types', '--no-warnings', join(ROOT, 'src', 'server.ts')], {
+    cwd: ROOT,
+    env: { ...process.env, HOST: '127.0.0.1', TRUST_PROXY_HOPS: 'abc', EXTRATO_DB: db, PORT: '0' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stderr = '';
+  child.stderr.on('data', (chunk) => { stderr += chunk; });
+  const timer = setTimeout(() => child.kill(), 10_000);
+  const code = await new Promise((resolve) => child.on('exit', resolve));
+  clearTimeout(timer);
+  assert.equal(code, 1);
+  assert.match(stderr, /TRUST_PROXY_HOPS/);
+  assert.equal(existsSync(db), false);
+});
+
+test('rate limit por IP confia na entrada do meio com TRUST_PROXY_HOPS=2', async () => {
+  // o cliente forja a primeira entrada e o proxy seguinte muda; a entrada do
+  // meio e o IP real e nao pode mudar. Trocar o cookie tambem nao deve zerar.
+  const hit = (i: number) => {
+    const cookie = 'extrato_sid=' + i.toString(16).padStart(48, '0');
+    return fetch(`${HOP_BASE}/api/summary?month=2026-09`, {
+      headers: {
+        cookie,
+        'x-forwarded-for': `${i % 256}.0.0.1, 200.1.2.3, 10.0.${Math.floor(i / 256)}.${i % 256}`,
+      },
+    });
+  };
+
+  assert.equal((await hit(0)).status, 200);
+  const statuses: number[] = [];
+  for (let i = 1; i <= 300; i++) statuses.push((await hit(i)).status);
+
+  // o 300o request ainda cabe no balde; o 301o estoura o IP confiavel
+  assert.equal(statuses[298], 200);
+  assert.equal(statuses[299], 429);
 });

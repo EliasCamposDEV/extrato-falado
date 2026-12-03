@@ -11,6 +11,7 @@ import { parseOfx } from '../src/ingest/ofx.ts';
 import { parseBbText, parseCaixaText, parsePdfText, parsePicPayText, parseSantanderConsolidadoText, parseSantanderExtratoText, pdfImages } from '../src/ingest/pdf.ts';
 import { jpegSize } from '../src/ingest/jpeg.ts';
 import { selectOcrImages } from '../src/ingest/imageFilter.ts';
+import { ocrImages, type OcrWorkerFactory } from '../src/ingest/ocr.ts';
 import { clientIpFrom, parseTrustProxyHops } from '../src/net.ts';
 import { importExtrato, importPdf } from '../src/ingest/import.ts';
 import { normalizeMerchant, parseAmountToCents, parseDateToISO, transactionId } from '../src/ingest/normalize.ts';
@@ -1216,4 +1217,22 @@ test('clientIpFrom so confia nas entradas escritas pelos proxies configurados', 
   // cadeia menor que o numero de proxies: nao da para confiar, usa o socket
   assert.equal(clientIpFrom('200.1.2.3', '10.0.0.1', 2), '10.0.0.1');
   assert.equal(clientIpFrom(' , ', '10.0.0.1', 1), '10.0.0.1');
+});
+
+test('ocrImages devolve o texto do worker e conta as imagens que ficaram de fora', async () => {
+  const valid = () => jpegFixture(600, 365);
+  let calls = 0;
+  const fakeFactory: OcrWorkerFactory = async () => ({
+    recognize: async () => {
+      calls += 1;
+      return { data: { text: `pagina ${calls}` } };
+    },
+    terminate: async () => {},
+  });
+
+  const result = await ocrImages(Array.from({ length: 5 }, valid), fakeFactory);
+  // 5 imagens, teto de 4 no OCR: a quinta tem que aparecer como skipped
+  assert.equal(result.skipped, 1);
+  assert.equal(calls, 4);
+  assert.equal(result.text, 'pagina 1\npagina 2\npagina 3\npagina 4');
 });

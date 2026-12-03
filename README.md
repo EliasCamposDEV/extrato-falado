@@ -122,7 +122,7 @@ npm run ask -- "quanto gastei em outubro"
 npm run demo                            # 5 perguntas de demonstração
 npm run eval                            # mede planner e resposta (heurístico)
 npm run eval -- --llm                   # mede o planner configurado (usa a rede)
-npm test                                # 129 testes (60 de unidade + 60 de API + 9 de dashboard)
+npm test                                # 132 testes (61 de unidade + 62 de API + 9 de dashboard)
 npm run typecheck
 ```
 

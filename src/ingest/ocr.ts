@@ -13,6 +13,18 @@ export interface OcrResult {
   skipped: number;
 }
 
+/** O minimo do worker do tesseract que o import usa; o teste injeta um falso. */
+export interface OcrWorker {
+  recognize(image: Buffer): Promise<{ data: { text: string } }>;
+  terminate(): Promise<unknown>;
+}
+
+export type OcrWorkerFactory = (
+  language: string,
+  oem: number,
+  options: { cachePath: string },
+) => Promise<OcrWorker>;
+
 /**
  * Extrato que e so imagem (a Caixa exporta assim: um print dentro do PDF) nao
  * tem camada de texto, entao o unico caminho e OCR. O idioma `por` baixa o
@@ -21,7 +33,10 @@ export interface OcrResult {
  * OCR roda fora do processo principal (worker) e pode demorar: os limites
  * abaixo evitam que um arquivo grande ou ilegivel prenda o servidor.
  */
-export async function ocrImages(images: Uint8Array[]): Promise<OcrResult> {
+export async function ocrImages(
+  images: Uint8Array[],
+  makeWorker: OcrWorkerFactory = createWorker as unknown as OcrWorkerFactory,
+): Promise<OcrResult> {
   const { images: usable, skipped } = selectOcrImages(images);
   if (usable.length === 0) {
     if (images.length > 0) throw new Error('as imagens do PDF sao grandes demais para OCR');
@@ -31,7 +46,7 @@ export async function ocrImages(images: Uint8Array[]): Promise<OcrResult> {
   const cachePath = process.env.OCR_CACHE_DIR ?? join(process.cwd(), 'data', 'ocr');
   mkdirSync(cachePath, { recursive: true });
 
-  const worker = await createWorker('por', 1, { cachePath });
+  const worker = await makeWorker('por', 1, { cachePath });
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const recognize = (async () => {

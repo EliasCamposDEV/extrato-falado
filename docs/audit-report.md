@@ -59,8 +59,10 @@ Nenhum.
   - Impacto: nao ha stack trace, mas a mensagem pode expor detalhe interno de validacao.
   - Status: aceitavel; mensagens sao voltadas ao usuario.
 
-- B4 - Acessibilidade e responsividade nao foram auditadas com ferramenta formal.
-  - Status: verificacao visual manual em desktop e mobile; ver secao de UX.
+- B4 - Auditoria formal de acessibilidade executada com Lighthouse e axe-core em desktop e mobile.
+  - Resultado: Lighthouse acessibilidade 100/100; axe-core sem violacoes nas vistas principal, prova da consulta e modal.
+  - Correcao aplicada: indicador de foco visivel restaurado para o campo de pergunta e para os campos do formulario manual, que tinham `outline: none` sem substituto suficiente.
+  - Status: ver secao de UX e o commit de acessibilidade.
 
 ## Correcoes aplicadas
 
@@ -105,7 +107,7 @@ Documentos em `docs/PRIVACIDADE.md`, `docs/ROPA.md`, `docs/RIPD.md`, `docs/CHECK
 2. E2E automatizado: nao foi adicionado um suite Playwright ao repositorio. A verificacao foi feita com automacao de navegador equivalente e evidencias visuais.
 3. OCR com PDF grande: nao foi exercitado com arquivo real de extrato escaneado. Os limites e timeout existem, mas o comportamento em producao depende do ambiente.
 4. Rate limit local: o modo local nao aplica rate limit. Isso e esperado para desenvolvimento, mas deve ser considerado em qualquer exposicao publica sem `PUBLIC_DEMO`.
-5. Acessibilidade formal: nao foi executado auditor com Lighthouse/axe. A revisao foi visual e por navegacao basica.
+5. Acessibilidade formal: Lighthouse e axe-core executados em desktop e mobile; sem violacoes automaticas. A correcao aplicada foi o indicador de foco visivel em campos que usavam `outline: none`.
 
 ## Conclusao
 

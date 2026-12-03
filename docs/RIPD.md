@@ -8,7 +8,7 @@ O Extrato Falado é um chat em português sobre extrato bancário. Fora da demo,
 
 A demo pública em <https://extrato-falado.onrender.com> roda no Render (plano free, Oregon/EUA). A demo é ativada por `PUBLIC_DEMO=1`; fora dela (desenvolvimento local e testes), nada muda. Não há cadastro de usuário, analytics, telemetria nem fontes remotas de dados. O OCR com `tesseract.js` é local e o modelo `por.traineddata` é baixado no build do Docker.
 
-Fora da demo, e com `PLUGGY_CLIENT_ID`/`PLUGGY_CLIENT_SECRET` configurados, também é possível conectar um banco pelo widget da Pluggy: o servidor emite um token de conexão, a senha e o MFA são digitados dentro do widget, num iframe do agregador, sem passar pelo código da página, e o agregador devolve o id da conexão, os dados da conta e os lançamentos dos últimos 12 meses. O app guarda o id do item, o rótulo da conta com os quatro últimos dígitos, o status e as datas; o id nunca é devolvido pela API, nem nas mensagens de erro. O servidor envia ao agregador o SHA-256 da sessão como `clientUserId`. Os lançamentos sincronizados entram em `transactions` sem `session_hash`, como uma importação de arquivo, e apagam a amostra.
+Fora da demo, e com `PLUGGY_CLIENT_ID`/`PLUGGY_CLIENT_SECRET` configurados, também é possível conectar um banco pelo widget da Pluggy: o servidor emite um token de conexão, a senha e o MFA são digitados dentro do widget, num iframe do agregador, sem passar pelo código da página, e o agregador devolve o id da conexão, os dados da conta e os lançamentos dos últimos 12 meses. O app guarda o id do item, o rótulo da conta com os quatro últimos dígitos, o status e as datas; o id nunca é devolvido pela API, nem nas mensagens de erro. O servidor envia ao agregador o SHA-256 da sessão como `clientUserId`. Os lançamentos sincronizados entram em `transactions` com `session_hash` da sessão que pediu o sync, ficam visíveis para ela (somados aos dados globais da instalação) e apagam a amostra.
 
 Os dados e as finalidades estão detalhados em [PRIVACIDADE.md](PRIVACIDADE.md) e [ROPA.md](ROPA.md).
 
@@ -22,9 +22,9 @@ O tratamento é necessário para a finalidade declarada: responder com precisão
 - nenhum valor agregado passa pelo modelo; o SQLite produz os números;
 - importação, edição do extrato, orçamentos e recorrências bloqueados na demo (`403`), eliminando a coleta de extrato real nela;
 - redutor de `[CPF]`, `[CNPJ]`, `[RG]`, `[EMAIL]`, `[TELEFONE]` e `[NUMERO]` aplicado quando `REDACT_PII=1`;
-- isolamento de manuais e consentimentos por `extrato_sid` (HTTP) ou `__Host-extrato_sid` (HTTPS), com o servidor guardando apenas o SHA-256 do cookie;
+- isolamento de manuais, consentimentos e lançamentos sincronizados do Open Finance por `extrato_sid` (HTTP) ou `__Host-extrato_sid` (HTTPS), com o servidor guardando apenas o SHA-256 do cookie;
 - consentimento prévio e retirada facilitada; direitos acessíveis por `/api/me`, `DELETE /api/me` e `DELETE /api/consent`;
-- retenção de 30 dias para registros com `session_hash` (manuais e consentimentos), com purga automática em qualquer modo; dados importados não são isolados por sessão e dependem de `POST /api/reset`;
+- retenção de 30 dias para registros com `session_hash` (manuais, consentimentos e extrato sincronizado), com purga automática em qualquer modo; importações de arquivo não são isoladas por sessão e dependem de `POST /api/reset`;
 - `/api/reset` com modos explícitos: `imported` (padrão) apaga só transações importadas, `sample` restaura a amostra e `all` cobre todas as tabelas; modo inválido é recusado;
 - `/api/health` sem contagens, contas e fontes na demo pública; rate limit em memória e logs sem dados pessoais.
 
@@ -39,7 +39,7 @@ Alternativa menos impactante recomendada ao visitante: usar a demo apenas para c
 | R-3 | Transferência internacional e compartilhamento com Render e provedor de LLM sem instrumento contratual verificado | Médio | Média | Base prevista: cláusulas-padrão da Res. CD/ANPD nº 19/2024; formalização é responsabilidade do controlador |
 | R-4 | Exposição adicional em PDFs exportados e em mensagens de erro de importação, que replicam descrições, SQL, parâmetros, `QuerySpec`, saldos e entradas inválidas | Médio | Média | Depende também do que o visitante faz com o arquivo baixado |
 | R-5 | Perda ou indisponibilidade de dados importados no plano free (sem disco persistente; reciclagem por dormência/redeploy) | Médio (disponibilidade) | Alta | Baixo impacto para dados fictícios de demonstração |
-| R-6 | Acesso indevido à sessão de outro visitante | Médio | Baixa | Cookie `HttpOnly`/`Secure`/`SameSite=Lax`; hash SHA-256 no servidor; isolamento por sessão para registros manuais |
+| R-6 | Acesso indevido à sessão de outro visitante | Médio | Baixa | Cookie `HttpOnly`/`Secure`/`SameSite=Lax`; hash SHA-256 no servidor; isolamento por sessão para registros manuais e extrato sincronizado |
 | R-7 | Dado sensível por inferência (art. 5, II e art. 11, §1º) presente em descrição importada | Alto | Baixa | O banner não coleta consentimento específico para dado sensível; a orientação é não importar esse arquivo |
 | R-8 | Consentimento inválido por informação insuficiente ou ausência de prova | Médio | Baixa | Banner bloqueia os manuais; registro com timestamp em `consents`; aviso precisa ser mantido atualizado |
 | R-9 | Credencial bancária e token de conexão manipulados na página ou por terceiro | Alto | Baixa | O Open Finance só existe fora da demo, com agregador configurado; a senha é digitada no widget da Pluggy, o token vive só em memória e a CSP libera apenas as três origens do agregador. O script do widget vem de `cdn.pluggy.ai` sem SRI e roda na origem do app: a CSP limita as origens, não o conteúdo do script |
@@ -54,7 +54,7 @@ Alternativa menos impactante recomendada ao visitante: usar a demo apenas para c
 | R-2, R-7 | Redutor de CPF/e-mail/sequências longas mantido como defesa em profundidade; risco de nomes de terceiros documentado como residual para instâncias com importação aberta |
 | R-3 | Aviso sobre Render (EUA/Oregon), LLM opcional e base contratual via Res. CD/ANPD nº 19/2024; consentimento separado para `llm` |
 | R-4, R-6 | `/api/health` sem contagens/contas/fontes na demo, `publicDemo: true` e `ephemeral` calculado; rate limit de 30 consultas/min, 120 requisições/min por hash de sessão e 300/min por IP (em memória, sem log); eventos sem dados pessoais em log; aviso sobre PDFs e erros |
-| R-5 | TTL de 30 dias (`RETENTION_DAYS`) para registros com `session_hash`, com purga automática em qualquer modo; dados locais sem sessão dependem de ação manual. `/api/reset`: padrão `imported` remove só transações importadas, `sample` restaura a amostra e `all` cobre todas as tabelas |
+| R-5 | TTL de 30 dias (`RETENTION_DAYS`) para registros com `session_hash`, incluindo o extrato sincronizado, com purga automática em qualquer modo; dados locais sem sessão dependem de ação manual. `/api/reset`: padrão `imported` remove as transações importadas no alcance da sessão, `sample` restaura a amostra e `all` cobre todas as tabelas |
 | R-8 | Banner de consentimento com `privacy`, `over18`, `shareNotice`, `llm`, registrado com timestamp; retirada por `DELETE /api/consent`; direitos via `GET/DELETE /api/me` |
 | R-9 | Token de conexão só na memória da página; widget em iframe do agregador para digitar a senha; `external_id` removido das respostas (`toPublicItem`) e das mensagens de erro do agregador, que trazem só o status; CSP restrita a `cdn.pluggy.ai`, `connect.pluggy.ai` e `api.pluggy.ai`; rate limit de 20/min no connect, 10/min no registro e 6/min no sync; credenciais do agregador só no servidor; ao agregador vai o SHA-256 da sessão como `clientUserId`, nunca o cookie |
 

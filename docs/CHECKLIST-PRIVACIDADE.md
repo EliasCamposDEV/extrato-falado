@@ -4,7 +4,7 @@ Use antes de mexer em rotas, banco, interface ou textos LGPD. A regra é simples
 
 ## 1. Escopo do dado
 
-- [ ] O dado é da sessão ou global? Dados da sessão usam `session_hash` (cookie `extrato_sid` em HTTP, `__Host-extrato_sid` em HTTPS, com SHA-256). Dados importados são globais por instalação e **não** entram em `/api/me`.
+- [ ] O dado é da sessão ou global? Dados da sessão usam `session_hash` (cookie `extrato_sid` em HTTP, `__Host-extrato_sid` em HTTPS, com SHA-256). Lançamentos sincronizados pelo Open Finance usam `session_hash` e entram em `/api/me`; importação de arquivo e amostra são globais por instalação e **não** entram em `/api/me`.
 - [ ] Se entrou uma tabela nova, ela foi incluída em `sessionData`, `deleteSessionData` e, se for dado de sessão, em `deleteExpiredSessionData` (`src/privacy.ts`)? `of_items` e `consents` já estão nas três e em `clearAllUserData`.
 - [ ] Se for dado de sessão, a consulta filtra por `session_hash`? Rotas novas precisam passar o `scope` de `sessionScope(req, res)`.
 - [ ] Se for global, a documentação diz explicitamente que não é isolado por visitante?
@@ -22,7 +22,7 @@ Use antes de mexer em rotas, banco, interface ou textos LGPD. A regra é simples
 
 ## 3. Retenção e reset
 
-- [ ] A purga de 30 dias roda em qualquer modo e só apaga registros com `session_hash` (`deleteExpiredSessionData`); dados locais sem sessão continuam dependendo de `POST /api/reset` ou exclusão manual.
+- [ ] A purga de 30 dias roda em qualquer modo e só apaga registros com `session_hash` (`deleteExpiredSessionData`), inclusive `transactions` sincronizadas; dados locais sem sessão continuam dependendo de `POST /api/reset` ou exclusão manual.
 - [ ] Se o prazo mudou, `RETENTION_DAYS`, o cookie e os textos (README, aviso em HTML, PRIVACIDADE, ROPA, RIPD) foram atualizados juntos?
 - [ ] `/api/reset` manteve os modos `imported`, `sample` e `all` com valor inválido recusado? O padrão continua `imported`, o menos destrutivo.
 - [ ] Se uma tabela nova puder conter dado sensível, ela entrou em `clearAllUserData` (`src/privacy.ts`, modo `all`)?

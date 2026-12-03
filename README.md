@@ -109,7 +109,7 @@ O cliente só formata o que a API devolve. Nenhuma soma acontece no navegador.
 | `POST /api/openfinance/items/:id/sync` | busca as transações do último ano, converte e importa por conta; reimportar não duplica. Limite de 6 por minuto |
 | `DELETE /api/openfinance/items/:id` | revoga a conexão no agregador e marca o registro local como revogado (a linha só sai com `DELETE /api/me`, reset ou purga de 30 dias); responde `204` |
 | `POST/DELETE /api/consent` | registra ou retira o consentimento da sessão (`privacy`, `over18`, `shareNotice`, `llm`) |
-| `GET/DELETE /api/me` | dados da sessão em JSON (manuais, orçamentos, recorrências, consentimentos) ou exclusão desses dados |
+| `GET/DELETE /api/me` | dados da sessão em JSON (manuais, orçamentos, recorrências, consentimentos, conexões e lançamentos sincronizados do Open Finance) ou exclusão desses dados |
 | `GET /api/export/pdf` | super extrato com o mesmo recorte da tela (`?month=` ou `?from=&to=`, mais `source`/`account`/`includeInternal`) |
 | `POST /api/export/proof` | folha de prova a partir da spec exibida, sem replanejar |
 | `POST /api/spec-check` | valida uma spec crua (modo "ver filtro") |
@@ -205,11 +205,11 @@ O Docker baixa o traineddata do OCR no build (`4.0.0_fast`), então o primeiro P
 
 A demo pública é compartilhada e roda no Render (plano gratuito, Oregon/EUA). Nela não dá para importar arquivo, editar o extrato, usar orçamentos ou recorrências: há só a amostra fictícia e lançamentos manuais isolados por sessão, apagados em 30 dias. Para usar extrato real, rode localmente.
 
-Cada navegador recebe um cookie anônimo de 30 dias e o servidor guarda só o SHA-256 dele, isolando lançamentos manuais e consentimentos por sessão. Em HTTP local o cookie é `extrato_sid`; em HTTPS ele vira `__Host-extrato_sid` com `Secure`, `Path=/` e sem `Domain`, o que impede outro subdomínio de sobrescrevê-lo. Todos são `HttpOnly` e `SameSite=Lax`. Um banner bloqueia os manuais até o consentimento; a retirada é `DELETE /api/consent`. `GET /api/me` devolve os dados da sessão e `DELETE /api/me` os apaga. Na demo, a importação também aplica a máscara de PII.
+Cada navegador recebe um cookie anônimo de 30 dias e o servidor guarda só o SHA-256 dele, isolando lançamentos manuais, consentimentos e o extrato sincronizado do Open Finance por sessão. Em HTTP local o cookie é `extrato_sid`; em HTTPS ele vira `__Host-extrato_sid` com `Secure`, `Path=/` e sem `Domain`, o que impede outro subdomínio de sobrescrevê-lo. Todos são `HttpOnly` e `SameSite=Lax`. Um banner bloqueia os manuais até o consentimento; a retirada é `DELETE /api/consent`. `GET /api/me` devolve os dados da sessão e `DELETE /api/me` os apaga. Na demo, a importação também aplica a máscara de PII.
 
 O limite de requisições é contado por sessão e, em paralelo, por IP (300/min), então apagar o cookie não zera o balde. O IP vem da entrada do `X-Forwarded-For` escrita pelo proxy, na posição definida por `TRUST_PROXY_HOPS`, e não da primeira, que o cliente controla. A purga de `RETENTION_DAYS` (padrão 30 dias) roda em qualquer modo, no máximo uma vez por hora, e só alcança registros com `session_hash`; dados locais sem sessão dependem de `POST /api/reset` ou exclusão manual.
 
-Na demo, importação, edição do extrato, orçamentos e recorrências respondem `403`. `/api/reset` (fora da demo) aceita `imported`, `sample` e `all`; modo inválido recebe `400`. Dados importados não são isolados por sessão e não entram em `/api/me`.
+Na demo, importação, edição do extrato, orçamentos e recorrências respondem `403`. `/api/reset` (fora da demo) aceita `imported`, `sample` e `all`; modo inválido recebe `400`. Importações de arquivo continuam globais à instalação e fora de `/api/me`; os lançamentos sincronizados pelo Open Finance ficam no escopo da sessão, entram em `/api/me` e são apagados por `DELETE /api/me` e pela purga de 30 dias.
 
 Com `PLANNER=openai`, a pergunta sanitizada (até 300 caracteres) e a data de hoje podem ser enviados ao provedor configurado em `.env.example`; o histórico da consulta não vai, e nenhum lançamento ou valor é enviado. Por padrão, o planner heurístico roda offline e nada sai da máquina.
 

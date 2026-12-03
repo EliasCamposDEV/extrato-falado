@@ -25,7 +25,7 @@ Não há cadastro de usuário, senha ou/login: a associação entre visitante e 
 | Identificadores de conta | Conteúdo do arquivo | 4 dígitos no OFX; números mais completos em alguns PDFs |
 | Dados de terceiros dentro das descrições | Arquivos importados | Nomes e CPFs de terceiros aparecem em descrições de Caixa, BB, PicPay e Santander |
 | Conexões de Open Finance (fora da demo, com agregador configurado) | Widget do agregador Pluggy | Id do item no agregador, rótulo da conta (banco, tipo e os quatro últimos dígitos), status e datas de criação e última sincronização, na tabela `of_items`. O id nunca volta pela API, nem nas mensagens de erro; a senha do banco é digitada dentro do widget e não passa por este app |
-| Extrato sincronizado de Open Finance | Agregador contratado pelo controlador | Mesmos campos da importação de arquivo (descrições, datas, valores, identificadores de conta), por conta, dos últimos 12 meses, quando a pessoa pede para sincronizar. Entra no mesmo conjunto compartilhado da instalação, sem isolamento por sessão |
+| Extrato sincronizado de Open Finance | Agregador contratado pelo controlador | Mesmos campos da importação de arquivo (descrições, datas, valores, identificadores de conta), por conta, dos últimos 12 meses, quando a pessoa pede para sincronizar. Fica associado à sessão que pediu o sync (`session_hash`), aparece para ela junto dos dados globais da instalação (amostra e importação de arquivo), nunca para outra sessão, e entra em `/api/me` e na purga de 30 dias |
 | Lançamentos manuais | Formulário da interface | Descrição, tags, categoria, valor e data |
 | Orçamentos, recorrências e overrides de categoria | Formulários da interface (fora da demo) | Regras criadas pelo usuário local |
 | Registro de consentimento | `POST /api/consent` | `privacy`, `over18`, `shareNotice`, `llm` (booleano) e timestamp, gravados na tabela `consents` |
@@ -95,17 +95,17 @@ A transferência para os Estados Unidos é amparada, como base contratual previs
 
 | Dado | Prazo |
 |---|---|
-| Lançamentos manuais e consentimentos da sessão | 30 dias por padrão (`RETENTION_DAYS`), com exclusão automática ao expirar, na demo ou fora dela |
+| Lançamentos manuais, consentimentos e extrato sincronizado do Open Finance da sessão | 30 dias por padrão (`RETENTION_DAYS`), com exclusão automática ao expirar, na demo ou fora dela |
 | Orçamentos e recorrências sem sessão (uso local) | Até exclusão manual: a purga de `RETENTION_DAYS` só alcança registros com `session_hash` |
 | Cookie `extrato_sid` / `__Host-extrato_sid` | 30 dias |
 | Hash da sessão (`session_hash`, SHA-256 do cookie) | Enquanto a sessão estiver ativa, observado o prazo dos registros associados |
-| Dados importados (transações, saldos, overrides etc.), apenas em instâncias com importação aberta | Até a instância ser reciclada ou até `POST /api/reset`. O modo padrão `imported` apaga só transações importadas; o modo `all` cobre todas as tabelas |
+| Importação de arquivo e demais dados globais (saldos, overrides etc.), apenas em instâncias com importação aberta | Até a instância ser reciclada ou até `POST /api/reset`. O modo padrão `imported` apaga as transações importadas no alcance da sessão; o modo `all` cobre todas as tabelas |
 | Conexões de Open Finance (`of_items`: id do agregador, rótulo, status, datas) | Até `DELETE /api/me`, `POST /api/reset` no modo `all` ou a purga de 30 dias; na demo não existem conexões (a rota responde `403`). Revogar na tela apaga a conexão no agregador e mantém a linha marcada como revogada até uma dessas exclusões |
 | Logs de eventos sem dados pessoais | Enquanto necessários à operação e à investigação de incidentes |
 
 Em uma instância com `EXTRATO_DB` sob `/data` e sem `DATA_PERSISTENT=true`, o campo `ephemeral` do `/api/health` indica que o banco é tratado como efêmero. Para apagar imediatamente os dados da sua sessão, use `DELETE /api/me`. Em instâncias onde a importação está disponível, `POST /api/reset` apaga o conteúdo compartilhado.
 
-A exclusão automática dos 30 dias roda em qualquer modo, no máximo uma vez por hora, e apenas em registros com `session_hash`. Fora da demo, inclusive no uso local com importação aberta, orçamentos, recorrências, overrides e dados importados não têm `session_hash` e dependem de exclusão manual ou de `POST /api/reset`.
+A exclusão automática dos 30 dias roda em qualquer modo, no máximo uma vez por hora, e apenas em registros com `session_hash`, incluindo o extrato sincronizado do Open Finance. Fora da demo, inclusive no uso local com importação aberta, orçamentos, recorrências, overrides e importações de arquivo não têm `session_hash` e dependem de exclusão manual ou de `POST /api/reset`.
 
 A retirada do consentimento não apaga, por si só, dados compartilhados de instâncias com importação habilitada. Nesse caso, solicite a exclusão pelo e-mail de contato.
 
@@ -113,7 +113,7 @@ A retirada do consentimento não apaga, por si só, dados compartilhados de inst
 
 | Cookie | Função | Atributos | Duração |
 |---|---|---|---|
-| `extrato_sid` (HTTP) / `__Host-extrato_sid` (HTTPS) | Identificador anônimo da sessão na demo pública; isola lançamentos manuais de cada visitante. O servidor guarda apenas o SHA-256 desse valor (`session_hash`) | `HttpOnly`, `Secure` em HTTPS, `SameSite=Lax`, `Path=/`; o prefixo `__Host-` dispensa `Domain` e impede cookie toss por subdomínio | 30 dias |
+| `extrato_sid` (HTTP) / `__Host-extrato_sid` (HTTPS) | Identificador anônimo da sessão; isola lançamentos manuais, consentimentos e o extrato sincronizado do Open Finance de cada sessão. O servidor guarda apenas o SHA-256 desse valor (`session_hash`) | `HttpOnly`, `Secure` em HTTPS, `SameSite=Lax`, `Path=/`; o prefixo `__Host-` dispensa `Domain` e impede cookie toss por subdomínio | 30 dias |
 
 O `extrato_sid` não é usado para publicidade ou rastreamento entre sites. Fora da demo pública (uso local/testes), ele não é necessário.
 
@@ -125,18 +125,18 @@ Na demo pública, os caminhos diretos são:
 
 | Direito | Como exercer |
 |---|---|
-| Acesso e portabilidade dos dados da sessão | `GET /api/me` (JSON com consentimento, manuais, recorrências, orçamentos e conexões de Open Finance da sessão, sem o id do agregador; não existem dados importados nesse escopo) |
+| Acesso e portabilidade dos dados da sessão | `GET /api/me` (JSON com consentimento, manuais, recorrências, orçamentos, conexões de Open Finance e lançamentos sincronizados da sessão, sem o id do agregador nem o fitid; importações de arquivo ficam fora desse escopo) |
 | Exclusão dos dados da sessão | `DELETE /api/me` |
 | Revogação do consentimento | `DELETE /api/consent` |
 | Exclusão de todo o conteúdo da instância | Solicitar ao controlador; `POST /api/reset` fica disponível fora da demo |
 | Correção | Editar o lançamento manual na interface; orçamentos, recorrências e reclassificação de categorias ficam fora da demo |
 | Demais direitos e dúvidas | <eliascamposdev@gmail.com> (seção 1) |
 
-O atendimento é gratuito. Quando a solicitação não puder ser atendida de imediato, o controlador informará o motivo. Dados de instâncias com importação aberta não são devolvidos por `/api/me` porque não são isolados por sessão; para cópia ou exclusão deles, use o e-mail de contato.
+O atendimento é gratuito. Quando a solicitação não puder ser atendida de imediato, o controlador informará o motivo. Importações de arquivo em instâncias abertas não são devolvidas por `/api/me` porque são globais à instalação; para cópia ou exclusão delas, use o e-mail de contato. O extrato sincronizado pelo Open Finance é devolvido e apagado por `/api/me` por estar no escopo da sessão.
 
 ## 11. Segurança (art. 46)
 
-Medidas adotadas: SQL parametrizado (a pergunta nunca entra na string SQL), bloqueio de importação/edição na demo, redutor de CPF/e-mail/telefone/números longos mantido como defesa em profundidade, cookies `HttpOnly` com `Secure` em HTTPS e `SameSite=Lax`, hashing SHA-256 de cookies, limites de tamanho de corpo, verificações de `Content-Type`, `Origin` e `Host` na API local, cabeçalhos de segurança nas respostas, isolamento de lançamentos manuais por sessão e rate limit em memória na demo (30 consultas/min e 120 requisições/min por hash de sessão). Eventos sem dados pessoais são registrados em log.
+Medidas adotadas: SQL parametrizado (a pergunta nunca entra na string SQL), bloqueio de importação/edição na demo, redutor de CPF/e-mail/telefone/números longos mantido como defesa em profundidade, cookies `HttpOnly` com `Secure` em HTTPS e `SameSite=Lax`, hashing SHA-256 de cookies, limites de tamanho de corpo, verificações de `Content-Type`, `Origin` e `Host` na API local, cabeçalhos de segurança nas respostas, isolamento de lançamentos manuais e do extrato sincronizado por sessão e rate limit em memória na demo (30 consultas/min e 120 requisições/min por hash de sessão). Eventos sem dados pessoais são registrados em log.
 
 No Open Finance, o token de conexão vive só na memória da página (nunca em `localStorage`, cookie, URL ou log), a senha do banco é digitada dentro do widget do agregador, o id do item não é devolvido pela API nem pelas mensagens de erro e cada uma das rotas de conexão tem limite próprio por minuto. Ao agregador só vai o SHA-256 da sessão como identificador de usuário.
 

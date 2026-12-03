@@ -254,6 +254,7 @@
             <li>Os lançamentos que você adiciona manualmente: descrição, valor, data, categoria e etiquetas.</li>
             <li>O registro de que você leu e aceitou este aviso, com data e hora, e se autorizou o uso de inteligência artificial.</li>
             <li>Um número aleatório de sessão, guardado no seu navegador, que separa seus lançamentos dos de outras pessoas.</li>
+            <li>Os lançamentos trazidos quando você sincroniza uma conta pelo Open Finance, separados por sessão como as anotações manuais.</li>
             <li>Conexões de banco feitas pelo widget de Open Finance, quando o recurso estiver disponível: id da conexão no agregador, um rótulo com o banco, o tipo e os quatro últimos dígitos da conta, status e datas. Esse id fica guardado, mas não aparece na tela nem nas mensagens de erro. A senha do banco é digitada no widget e não passa por este site.</li>
           </ul>
           <p>
@@ -350,7 +351,7 @@
               <caption>Prazos de guarda</caption>
               <thead><tr><th scope="col">Dado</th><th scope="col">Prazo</th></tr></thead>
               <tbody>
-                <tr><td>Anotações manuais e registro do seu aceite</td><td>Até 30 dias; depois são apagados automaticamente</td></tr>
+                <tr><td>Anotações manuais, registro do seu aceite e extrato sincronizado da sessão</td><td>Até 30 dias; depois são apagados automaticamente</td></tr>
                 <tr><td>Cookie de sessão</td><td>Até 30 dias</td></tr>
                 <tr><td>Arquivos importados em instâncias locais</td><td>Até você apagar ou até o banco ser reiniciado</td></tr>
                 <tr><td>Conexões de Open Finance (id no agregador, rótulo, status e datas)</td><td>Até 30 dias, até você apagar seus dados ou até reiniciar o banco. Na demonstração não há conexões de banco. Revogar uma conexão na tela encerra o acesso no agregador e mantém o registro marcado como revogado até uma dessas exclusões</td></tr>
@@ -395,12 +396,12 @@
           <h2>Sobre o cookie que usamos</h2>
           <div class="scroll">
             <table>
-              <caption>Único cookie da demonstração</caption>
+              <caption>Cookie de sessão</caption>
               <thead><tr><th scope="col">Nome</th><th scope="col">Para que serve</th><th scope="col">Duração</th></tr></thead>
               <tbody>
                 <tr>
                   <td><code>extrato_sid</code><br><small>em conexão segura: <code>__Host-extrato_sid</code></small></td>
-                  <td>Um número aleatório que identifica sua sessão, para guardar só as suas anotações. O servidor não guarda o número original, apenas uma forma codificada dele.</td>
+                  <td>Um número aleatório que identifica sua sessão, para guardar só os seus dados. O servidor não guarda o número original, apenas uma forma codificada dele.</td>
                   <td>Até 30 dias</td>
                 </tr>
               </tbody>

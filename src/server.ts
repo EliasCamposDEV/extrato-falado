@@ -131,7 +131,11 @@ function cookieValue(req: IncomingMessage, name: string): string {
   for (const part of (req.headers.cookie ?? '').split(';')) {
     const index = part.indexOf('=');
     if (index > 0 && part.slice(0, index).trim() === name) {
-      return decodeURIComponent(part.slice(index + 1).trim());
+      try {
+        return decodeURIComponent(part.slice(index + 1).trim());
+      } catch {
+        return '';
+      }
     }
   }
   return '';
@@ -145,8 +149,13 @@ function appendCookie(res: ServerResponse, cookie: string): void {
 }
 
 function secureRequest(req: IncomingMessage): boolean {
+  // socket cifrado vale sempre; o header so vale quando ha proxy confiavel na frente
+  if ((req.socket as { encrypted?: boolean }).encrypted) return true;
+  if (TRUST_PROXY_HOPS === 0) return false;
   const proto = String(req.headers['x-forwarded-proto'] ?? '').toLowerCase();
-  return proto === 'https' || Boolean((req.socket as { encrypted?: boolean }).encrypted);
+  // proxies podem encadear varios valores; o que importa e o ultimo (o nosso proxy)
+  const parts = proto.split(',').map((p) => p.trim()).filter(Boolean);
+  return parts.length > 0 && parts[parts.length - 1] === 'https';
 }
 
 /** Sessao anonima: o valor bruto fica so no cookie; no banco guarda-se o hash. */

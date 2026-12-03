@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import {
+  createOpenFinanceConnect,
   deleteOpenFinanceItem,
   listOpenFinanceItems,
   registerOpenFinanceItem,
   syncOpenFinanceItem,
 } from '../lib/api.ts';
 import { countLabel, dayMonth } from '../lib/format.ts';
+import { openConnectWidget } from '../lib/pluggyWidget.ts';
 import type { OpenFinanceItem, OpenFinanceSyncResult } from '../types.ts';
 
 interface Props {
@@ -25,8 +27,8 @@ const STATUS_LABEL: Record<OpenFinanceItem['status'], string> = {
   revoked: 'revogada',
 };
 
-/** Qual linha está ocupada; `register` é o formulário, não uma conexão. */
-type Busy = { kind: 'register' } | { kind: 'item'; id: string } | null;
+/** Qual ação está em curso; `item` se refere a uma conexão já registrada. */
+type Busy = { kind: 'connect' } | { kind: 'register' } | { kind: 'item'; id: string } | null;
 
 function messageOf(error: unknown): string {
   return error instanceof Error && error.message ? error.message : 'Erro inesperado';
@@ -36,7 +38,6 @@ export function OpenFinance({ active, locked, onSynced }: Props) {
   const [items, setItems] = useState<OpenFinanceItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [externalId, setExternalId] = useState('');
   const [busy, setBusy] = useState<Busy>(null);
   const [receipt, setReceipt] = useState<OpenFinanceSyncResult | null>(null);
 
@@ -59,20 +60,44 @@ export function OpenFinance({ active, locked, onSynced }: Props) {
     if (active) void reload();
   }, [active, reload]);
 
-  async function register(event: React.FormEvent) {
-    event.preventDefault();
-    const id = externalId.trim();
-    if (!id) return;
+  /** O id entregue pelo widget é registrado na hora: ninguém copia código à mão. */
+  async function register(itemId: string) {
     setBusy({ kind: 'register' });
     setError(null);
-    setReceipt(null);
     try {
-      const item = await registerOpenFinanceItem(id);
-      setExternalId('');
+      const item = await registerOpenFinanceItem(itemId);
       setItems((prev) => [item, ...prev.filter((existing) => existing.id !== item.id)]);
     } catch (registerError) {
       setError(messageOf(registerError));
     } finally {
+      setBusy(null);
+    }
+  }
+
+  /**
+   * O widget é quem fala com o banco: a senha não passa por esta página. Ele
+   * devolve o id da conexão criada; o registro segue pela mesma rota de antes,
+   * que valida o item no agregador antes de gravar.
+   */
+  async function connect() {
+    setBusy({ kind: 'connect' });
+    setError(null);
+    setReceipt(null);
+    // o modal fecha ao concluir; se o registro ainda estiver em curso, ele
+    // mantém o próprio estado e limpa no fim
+    const releaseConnect = () => setBusy((current) => (current?.kind === 'connect' ? null : current));
+    try {
+      const token = await createOpenFinanceConnect();
+      await openConnectWidget(token, {
+        onItem: (itemId) => void register(itemId),
+        onError: (message) => {
+          setError(message);
+          releaseConnect();
+        },
+        onClose: releaseConnect,
+      });
+    } catch (connectError) {
+      setError(messageOf(connectError));
       setBusy(null);
     }
   }
@@ -125,16 +150,18 @@ export function OpenFinance({ active, locked, onSynced }: Props) {
       ) : null}
 
       {receipt ? (
-        <div className="of-receipt" role="status">
-          <p className="slip-kicker">Sincronização Open Finance</p>
-          <p className="slip-text">
-            {countLabel(receipt.inserted, 'lançamento novo', 'lançamentos novos')} ·{' '}
-            {countLabel(receipt.duplicates, 'já existia', 'já existiam')}
-            {receipt.skipped ? ` · ${countLabel(receipt.skipped, 'linha ignorada', 'linhas ignoradas')}` : ''}
-            {receipt.transfers
-              ? ` · ${countLabel(receipt.transfers, 'transferência interna detectada', 'transferências internas detectadas')}`
-              : ''}
-          </p>
+        <div className="slip" role="status">
+          <div>
+            <p className="slip-kicker">Sincronização Open Finance</p>
+            <p className="slip-text">
+              {countLabel(receipt.inserted, 'lançamento novo', 'lançamentos novos')} ·{' '}
+              {countLabel(receipt.duplicates, 'já existia', 'já existiam')}
+              {receipt.skipped ? ` · ${countLabel(receipt.skipped, 'linha ignorada', 'linhas ignoradas')}` : ''}
+              {receipt.transfers
+                ? ` · ${countLabel(receipt.transfers, 'transferência interna detectada', 'transferências internas detectadas')}`
+                : ''}
+            </p>
+          </div>
         </div>
       ) : null}
 
@@ -176,24 +203,19 @@ export function OpenFinance({ active, locked, onSynced }: Props) {
           Aceite o aviso de privacidade no topo para conectar uma conta.
         </p>
       ) : (
-        <form className="of-form" onSubmit={register}>
-          <label htmlFor="of-external-id">Código da conexão no agregador</label>
-          <input
-            id="of-external-id"
-            type="text"
-            placeholder="item do agregador"
-            value={externalId}
-            onChange={(e) => setExternalId(e.target.value)}
-          />
-          <button type="submit" className="text-button" disabled={busy !== null || !externalId.trim()}>
-            {busy?.kind === 'register' ? 'Registrando…' : '+ registrar conexão'}
+        <div className="of-form">
+          <button type="button" className="of-connect" disabled={busy !== null} onClick={() => void connect()}>
+            {busy?.kind === 'connect'
+              ? 'Abrindo o widget…'
+              : busy?.kind === 'register'
+                ? 'Registrando…'
+                : '+ conectar conta pelo banco'}
           </button>
-        </form>
+          <p className="section-note">
+            A senha do banco é digitada no widget da Pluggy; este app não vê nem guarda.
+          </p>
+        </div>
       )}
-
-      <p className="section-note">
-        Sem PLUGGY_CLIENT_ID e PLUGGY_CLIENT_SECRET no servidor, as rotas de conexão respondem 501.
-      </p>
     </>
   );
 }

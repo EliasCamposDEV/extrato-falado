@@ -375,7 +375,15 @@ export function deleteRecurringTemplate(id: string): Promise<void> {
 
 // ---- Open Finance ----
 
-/** O id do agregador nunca trafega: a API trabalha com o id interno da conexao. */
+/**
+ * Token efemero para abrir o widget do agregador. As credenciais da aplicacao
+ * ficam no servidor; o token so autoriza a criacao de uma conexao.
+ */
+export function createOpenFinanceConnect(): Promise<{ provider: string; token: string }> {
+  return request('/api/openfinance/connect', { method: 'POST' });
+}
+
+/** O id do agregador nunca volta: a API trabalha com o id interno da conexao. */
 export function listOpenFinanceItems(): Promise<{ items: OpenFinanceItem[] }> {
   return request('/api/openfinance/items');
 }

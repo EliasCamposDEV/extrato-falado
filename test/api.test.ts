@@ -498,7 +498,12 @@ test('api: cabeçalhos de segurança acompanham toda resposta', async () => {
   const response = await fetch(`${BASE}/api/health`);
   assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
   assert.equal(response.headers.get('x-frame-options'), 'DENY');
-  assert.match(String(response.headers.get('content-security-policy')), /default-src 'self'/);
+  const csp = String(response.headers.get('content-security-policy'));
+  assert.match(csp, /default-src 'self'/);
+  // o widget do agregador: script do CDN, iframe do connect e API da Pluggy
+  assert.match(csp, /script-src 'self' https:\/\/cdn\.pluggy\.ai/);
+  assert.match(csp, /frame-src https:\/\/connect\.pluggy\.ai/);
+  assert.match(csp, /connect-src 'self' https:\/\/api\.pluggy\.ai/);
 });
 
 test('api: arquivo que não é extrato é recusado e não apaga a amostra', async () => {
@@ -1443,6 +1448,8 @@ test('open finance: connect devolve token do agregador', async () => {
   assert.equal(status, 200);
   assert.equal(body.provider, 'pluggy');
   assert.equal(body.token, 'stub-token');
+  assert.equal(body.externalId, undefined);
+  assert.equal(JSON.stringify(body).includes('item-1'), false, 'o token nao carrega id de conexao');
   // o stub so responde /connect_token com x-api-key: a chamada chegou mesmo
   assert.equal(pluggyConnectCalls, before + 1);
   assert.ok(pluggyAuthCalls > 0, 'o cliente precisa ter feito /auth');

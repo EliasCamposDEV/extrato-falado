@@ -229,8 +229,11 @@ function isDemoManualMutation(method: string | undefined, pathname: string): boo
   return (method === 'PUT' || method === 'PATCH') && /^\/api\/manual\/[^/]+$/.test(pathname);
 }
 const SECURITY_HEADERS = {
+  // O widget do agregador carrega o script do CDN da Pluggy, abre o formulario
+  // do banco num iframe do connect e fala com a API do agregador. Sao esses
+  // tres dominios exatos; o resto da politica continua 'self'.
   'content-security-policy':
-    "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:; connect-src 'self'",
+    "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' https://cdn.pluggy.ai; font-src 'self' data:; connect-src 'self' https://api.pluggy.ai; frame-src https://connect.pluggy.ai",
   'x-content-type-options': 'nosniff',
   'x-frame-options': 'DENY',
   'referrer-policy': 'no-referrer',
@@ -1102,6 +1105,11 @@ export async function handler(req: IncomingMessage, res: ServerResponse): Promis
       if (url.pathname === '/api/openfinance/connect' && req.method === 'POST') {
         const provider = openFinanceProvider();
         if (!provider) throw openFinanceUnconfigured();
+        // cada token custa duas chamadas ao agregador: nao deixa a rota servir
+        // de metralhadora para encher a conta de conexoes
+        if (!rateAllowed(`of-connect:${sessionHash}`, 20)) {
+          throw new HttpError(429, 'muitas conexoes: aguarde um minuto');
+        }
         const token = await provider.createConnectToken(sessionHash || 'local');
         return sendJson(res, 200, { provider: provider.name, token: token.token });
       }

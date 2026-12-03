@@ -117,9 +117,14 @@ export function normalizeMerchant(raw: string): string {
     .join(' ');
 }
 
-export function transactionId(account: string, postedAt: string, amountCents: number, merchant: string): string {
+/**
+ * `discriminator` separa o mesmo lancamento em sessoes diferentes: sem ele,
+ * duas sessoes que sincronizassem a mesma conta colidiriam na chave primaria
+ * e a segunda perderia os dados para o INSERT OR IGNORE.
+ */
+export function transactionId(account: string, postedAt: string, amountCents: number, merchant: string, discriminator = ''): string {
   return createHash('sha1')
-    .update([account, postedAt, amountCents, merchant].join('|'))
+    .update([account, postedAt, amountCents, merchant, discriminator].join('|'))
     .digest('hex')
     .slice(0, 16);
 }

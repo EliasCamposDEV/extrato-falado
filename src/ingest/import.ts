@@ -165,7 +165,9 @@ function persist(
   openingBalanceCents: number | null = null,
   invoiceMonth: string | null = null,
   redactPii = false,
+  sessionHash?: string,
 ): ImportResult {
+  const scope = sessionHash ? { sessionHash } : {};
   // duas compras iguais no mesmo dia geram o mesmo id: a segunda ganha um sufixo.
   // Reimportar o mesmo arquivo produz os mesmos sufixos na mesma ordem e nao duplica.
   const occurrences = new Map<string, number>();
@@ -184,7 +186,7 @@ function persist(
     const override = getOverrideCategory(db, merchant);
     const category = override ?? classified;
     const categorySource = (override ? 'manual' : source) as 'rule' | 'model' | 'manual';
-    const base = transactionId(account, row.postedAt, row.amountCents, merchant);
+    const base = transactionId(account, row.postedAt, row.amountCents, merchant, sessionHash ?? '');
     const occurrence = (occurrences.get(base) ?? 0) + 1;
     occurrences.set(base, occurrence);
     return {
@@ -204,7 +206,7 @@ function persist(
     };
   });
 
-  const { inserted, duplicates } = insertTransactions(db, rows);
+  const { inserted, duplicates } = insertTransactions(db, rows, scope);
   const computedSumCents = rows.reduce((acc, r) => acc + r.amountCents, 0);
 
   const previous = getAccountBalance(db, account);
@@ -229,8 +231,8 @@ function persist(
     setAccountBalance(db, account, reportedBalanceCents, new Date().toISOString().slice(0, 10));
   }
 
-  const transfers = detectInternalTransfers(db);
-  const crossAccountDuplicates = countCrossAccountDuplicates(db);
+  const transfers = detectInternalTransfers(db, scope);
+  const crossAccountDuplicates = countCrossAccountDuplicates(db, scope);
 
   const month = parsed.reduce((latest, row) => (row.postedAt > latest ? row.postedAt : latest), '').slice(0, 7);
 
@@ -256,6 +258,8 @@ export interface RowImportOptions {
   invoiceMonth?: string | null;
   redactPii?: boolean;
   format?: ImportResult['format'];
+  /** sessao dona dos lancamentos (Open Finance); ausente = instalacao local */
+  sessionHash?: string;
 }
 
 /**
@@ -280,5 +284,6 @@ export function importRows(
     null,
     options.invoiceMonth ?? null,
     options.redactPii ?? false,
+    options.sessionHash,
   );
 }

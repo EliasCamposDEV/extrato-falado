@@ -1,4 +1,5 @@
 import type { Db } from '../db.ts';
+import type { Scope } from '../privacy.ts';
 import { compileSpec } from './compile.ts';
 import type { QuerySpec } from './spec.ts';
 
@@ -25,8 +26,8 @@ export type QueryOutcome =
   | { kind: 'breakdown'; rows: BreakdownRow[]; totalCents: number }
   | { kind: 'list'; rows: ListRow[] };
 
-export function executeSpec(db: Db, spec: QuerySpec): QueryOutcome {
-  const { sql, params } = compileSpec(spec);
+export function executeSpec(db: Db, spec: QuerySpec, scope: Scope = {}): QueryOutcome {
+  const { sql, params } = compileSpec(spec, scope);
   const statement = db.prepare(sql);
 
   switch (spec.intent) {

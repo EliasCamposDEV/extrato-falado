@@ -1,6 +1,6 @@
 import PDFDocument from 'pdfkit';
 
-import type { Db } from './db.ts';
+import { sessionFilter, type Db } from './db.ts';
 import { MONTHS } from './domain/vocab.ts';
 import { brl, describePeriod, shortDate } from './query/render.ts';
 import type { QuerySpec } from './query/spec.ts';
@@ -61,6 +61,9 @@ export function buildStatementPdf(db: Db, options?: { source?: string; from?: st
   const includeInternal = options?.includeInternal;
   const clauses: string[] = [];
   const params: (string | number)[] = [];
+  const session = sessionFilter(options?.scope);
+  clauses.push(session.sql);
+  params.push(...session.params);
   if (source && source !== 'all') { clauses.push('source = ?'); params.push(source); }
   if (account) { clauses.push('account = ?'); params.push(account); }
   if (options?.from) { clauses.push('posted_at >= ?'); params.push(options.from); }

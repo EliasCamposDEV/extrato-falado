@@ -3,6 +3,7 @@ import {
   countTransactions,
   distinctAccounts,
   listBudgets,
+  sessionFilter,
   type Db,
 } from './db.ts';
 import { monthFromIso, shiftMonth } from './domain/dates.ts';
@@ -46,9 +47,13 @@ interface Scope {
 }
 
 /** Monta o WHERE comum a todas as consultas de resumo. */
-function scopeWhere(period: Period, scope: Scope, extra: string[] = []): { where: string; params: (string | number)[] } {
+function scopeWhere(period: Period, scope: Scope, extra: string[] = [], privacy: PrivacyScope = {}): { where: string; params: (string | number)[] } {
   const clauses: string[] = ['posted_at >= ?', 'posted_at <= ?'];
   const params: (string | number)[] = [period.from, period.to];
+  // dados globais (NULL) + os da propria sessao; sem sessao, so os globais
+  const session = sessionFilter(privacy);
+  clauses.push(session.sql);
+  params.push(...session.params);
   if (scope.source && scope.source !== 'all') { clauses.push('source = ?'); params.push(scope.source); }
   if (scope.account) { clauses.push('account = ?'); params.push(scope.account); }
   if (scope.invoice) { clauses.push('invoice_month = ?'); params.push(scope.invoice); }
@@ -93,16 +98,16 @@ export function previousPeriod({ from, to }: Period): Period {
   return { from: addDays(previousTo, -(days - 1)), to: previousTo };
 }
 
-function categoriesForPeriod(db: Db, { from, to }: Period, source?: string, account?: string, includeInternal?: boolean): { label: string; totalCents: number; count: number }[] {
-  const { where, params } = scopeWhere({ from, to }, { source, account, includeInternal }, ['amount_cents < 0']);
+function categoriesForPeriod(db: Db, { from, to }: Period, source?: string, account?: string, includeInternal?: boolean, privacy: PrivacyScope = {}): { label: string; totalCents: number; count: number }[] {
+  const { where, params } = scopeWhere({ from, to }, { source, account, includeInternal }, ['amount_cents < 0'], privacy);
   const rows = db
     .prepare(`SELECT category AS label, ABS(SUM(amount_cents)) AS total_cents, COUNT(*) AS n FROM transactions WHERE ${where} GROUP BY category ORDER BY total_cents DESC`)
     .all(...params) as { label: string; total_cents: number; n: number }[];
   return rows.map((r) => ({ label: r.label, totalCents: Number(r.total_cents), count: Number(r.n) }));
 }
 
-function totalsForPeriod(db: Db, { from, to }: Period, source?: string, account?: string, includeInternal?: boolean): { outCents: number; inCents: number; count: number } {
-  const { where, params } = scopeWhere({ from, to }, { source, account, includeInternal });
+function totalsForPeriod(db: Db, { from, to }: Period, source?: string, account?: string, includeInternal?: boolean, privacy: PrivacyScope = {}): { outCents: number; inCents: number; count: number } {
+  const { where, params } = scopeWhere({ from, to }, { source, account, includeInternal }, [], privacy);
   const row = db
     .prepare(`SELECT COALESCE(SUM(CASE WHEN amount_cents < 0 THEN amount_cents END), 0) AS out_cents, COALESCE(SUM(CASE WHEN amount_cents > 0 AND is_refund = 0 THEN amount_cents END), 0) AS in_cents, COUNT(*) AS n FROM transactions WHERE ${where}`)
     .get(...params) as { out_cents: number; in_cents: number; n: number };
@@ -112,11 +117,11 @@ function totalsForPeriod(db: Db, { from, to }: Period, source?: string, account?
 export function comparePeriods(db: Db, period: Period, previous: Period, source?: string, account?: string, includeInternal?: boolean, includeManual?: boolean, scope: PrivacyScope = {}) {
   const month = period.to.slice(0, 7);
   const previousMonth = previous.to.slice(0, 7);
-  const currentTotal = totalsForPeriod(db, period, source, account, includeInternal);
-  const previousTotal = totalsForPeriod(db, previous, source, account, includeInternal);
+  const currentTotal = totalsForPeriod(db, period, source, account, includeInternal, scope);
+  const previousTotal = totalsForPeriod(db, previous, source, account, includeInternal, scope);
 
-  let currentCats = categoriesForPeriod(db, period, source, account, includeInternal);
-  let previousCats = categoriesForPeriod(db, previous, source, account, includeInternal);
+  let currentCats = categoriesForPeriod(db, period, source, account, includeInternal, scope);
+  let previousCats = categoriesForPeriod(db, previous, source, account, includeInternal, scope);
 
   let curManual = { outCents: 0, inCents: 0, count: 0, categories: [] as { label: string; totalCents: number; count: number }[] };
   let prevManual = { outCents: 0, inCents: 0, count: 0, categories: [] as { label: string; totalCents: number; count: number }[] };
@@ -152,7 +157,7 @@ export function comparePeriods(db: Db, period: Period, previous: Period, source?
   const months6 = Array.from({ length: 6 }, (_, i) => shiftMonth(month, -i).from.slice(0, 7));
   const from6 = `${months6[months6.length - 1]}-01`;
   const to6 = `${month}-31`;
-  const { where, params } = scopeWhere({ from: from6, to: to6 }, { source, account, includeInternal: false }, ['amount_cents < 0']);
+  const { where, params } = scopeWhere({ from: from6, to: to6 }, { source, account, includeInternal: false }, ['amount_cents < 0'], scope);
   const rows = db
     .prepare(`SELECT merchant, substr(posted_at,1,7) AS m, ABS(SUM(amount_cents)) AS total_cents, MAX(posted_at) AS last_at FROM transactions WHERE ${where} GROUP BY merchant, substr(posted_at,1,7)`)
     .all(...params) as { merchant: string; m: string; total_cents: number; last_at: string }[];
@@ -186,7 +191,7 @@ export function comparePeriods(db: Db, period: Period, previous: Period, source?
 }
 
 export function summary(db: Db, { from, to }: Period, plannerName: string, source?: string, account?: string, includeInternal?: boolean, invoice?: string, includeManual?: boolean, scope: PrivacyScope = {}) {
-  const { where, params } = scopeWhere({ from, to }, { source, account, includeInternal, invoice });
+  const { where, params } = scopeWhere({ from, to }, { source, account, includeInternal, invoice }, [], scope);
   const totals = db
     .prepare(
       `SELECT COALESCE(SUM(CASE WHEN amount_cents < 0 THEN amount_cents END), 0) AS out_cents,
@@ -209,14 +214,16 @@ export function summary(db: Db, { from, to }: Period, plannerName: string, sourc
 
   const manualBreakdown = includeManual ? manualTotalsAndCategories(db, from, to, scope) : { outCents: 0, inCents: 0, count: 0, categories: [], allCategories: [] };
 
+  const session = sessionFilter(scope);
   const monthsWhere = [
+    session.sql,
     source && 'source = ?',
     account && 'account = ?',
     invoice && 'invoice_month = ?',
   ].filter(Boolean).join(' AND ');
   const months = (db
-    .prepare(`SELECT DISTINCT substr(posted_at, 1, 7) AS m FROM transactions ${monthsWhere ? `WHERE ${monthsWhere}` : ''} ORDER BY m DESC`)
-    .all(...[source, account, invoice].filter(Boolean) as string[]) as { m: string }[]).map((row) => row.m);
+    .prepare(`SELECT DISTINCT substr(posted_at, 1, 7) AS m FROM transactions WHERE ${monthsWhere} ORDER BY m DESC`)
+    .all(...session.params, ...[source, account, invoice].filter(Boolean) as string[]) as { m: string }[]).map((row) => row.m);
 
   const importedOut = Math.abs(Number(totals.out_cents));
   const importedIn = Number(totals.in_cents);
@@ -241,12 +248,12 @@ export function summary(db: Db, { from, to }: Period, plannerName: string, sourc
       ? [...new Set([...allCategories, ...manualBreakdown.allCategories])].sort()
       : allCategories,
     months,
-    totalTransactions: source ? (source === 'imported' ? countBySource(db).imported : countBySource(db).sample) : countTransactions(db),
+    totalTransactions: source ? (source === 'imported' ? countBySource(db, scope).imported : countBySource(db, scope).sample) : countTransactions(db, scope),
     planner: plannerName,
     source: source ?? 'all',
-    sources: countBySource(db),
-    accounts: distinctAccounts(db),
-    invoiceMonths: invoices(db, source, account).map((row) => row.month),
+    sources: countBySource(db, scope),
+    accounts: distinctAccounts(db, scope),
+    invoiceMonths: invoices(db, source, account, scope).map((row) => row.month),
     origins: {
       imported: { outCents: importedOut, inCents: importedIn, count: importedCount },
       manual: { outCents: manualOut, inCents: manualIn, count: manualCount },
@@ -255,8 +262,8 @@ export function summary(db: Db, { from, to }: Period, plannerName: string, sourc
   };
 }
 
-export function transactions(db: Db, { from, to }: Period, limit: number, source?: string, account?: string, includeInternal?: boolean, invoice?: string) {
-  const { where, params } = scopeWhere({ from, to }, { source, account, includeInternal, invoice });
+export function transactions(db: Db, { from, to }: Period, limit: number, source?: string, account?: string, includeInternal?: boolean, invoice?: string, scope: PrivacyScope = {}) {
+  const { where, params } = scopeWhere({ from, to }, { source, account, includeInternal, invoice }, [], scope);
   params.push(limit);
   const rows = db
     .prepare(
@@ -291,9 +298,10 @@ export function transactions(db: Db, { from, to }: Period, limit: number, source
  * Meses de fatura presentes no banco. A fatura nao se confunde com o mes da
  * compra: uma parcela comprada em agosto aparece na fatura de outubro.
  */
-export function invoices(db: Db, source?: string, account?: string) {
-  const clauses: string[] = ['invoice_month IS NOT NULL'];
-  const params: string[] = [];
+export function invoices(db: Db, source?: string, account?: string, scope: PrivacyScope = {}) {
+  const session = sessionFilter(scope);
+  const clauses: string[] = ['invoice_month IS NOT NULL', session.sql];
+  const params: string[] = [...session.params];
   if (source && source !== 'all') { clauses.push('source = ?'); params.push(source); }
   if (account) { clauses.push('account = ?'); params.push(account); }
   const rows = db
@@ -350,7 +358,7 @@ export function budgetsForPeriod(db: Db, period: Period, source?: string, accoun
     }
   }
 
-  const spentCats = categoriesForPeriod(db, period, source, account, includeInternal);
+  const spentCats = categoriesForPeriod(db, period, source, account, includeInternal, scope);
   if (includeManual) {
     const manual = manualTotalsAndCategories(db, period.from, period.to, scope);
     for (const c of manual.categories) {

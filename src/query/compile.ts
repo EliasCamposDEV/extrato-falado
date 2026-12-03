@@ -1,3 +1,5 @@
+import { sessionFilter } from '../db.ts';
+import type { Scope } from '../privacy.ts';
 import type { QuerySpec } from './spec.ts';
 
 export interface CompiledQuery {
@@ -9,8 +11,8 @@ export interface CompiledQuery {
  * Spec -> SQL parametrizado. Nenhum valor vindo da pergunta entra na string:
  * tudo vai como parametro do prepared statement.
  */
-export function compileSpec(spec: QuerySpec): CompiledQuery {
-  const where = buildWhere(spec);
+export function compileSpec(spec: QuerySpec, scope: Scope = {}): CompiledQuery {
+  const where = buildWhere(spec, scope);
   const limit = spec.limit ?? 10;
 
   switch (spec.intent) {
@@ -64,10 +66,14 @@ export function compileSpec(spec: QuerySpec): CompiledQuery {
   }
 }
 
-function buildWhere(spec: QuerySpec): { sql: string; params: (string | number)[] } {
+function buildWhere(spec: QuerySpec, scope: Scope = {}): { sql: string; params: (string | number)[] } {
   const f = spec.filters;
   const clauses: string[] = [];
   const params: (string | number)[] = [];
+  // a pergunta enxerga o mesmo conjunto da tela: globais + a propria sessao
+  const session = sessionFilter(scope);
+  clauses.push(session.sql);
+  params.push(...session.params);
 
   if (f.from) {
     clauses.push('posted_at >= ?');

@@ -3,6 +3,19 @@ import type { Scope } from './privacy.ts';
 
 export type Db = DatabaseSync;
 
+/**
+ * Recorte visivel para uma sessao: dados globais (sem hash, do uso local e da
+ * amostra) continuam aparecendo; os dados gravados por uma sessao so aparecem
+ * para ela. Sem sessao, so os globais aparecem.
+ */
+export function sessionFilter(scope: Scope = {}, alias = ''): { sql: string; params: string[] } {
+  const column = alias ? `${alias}.session_hash` : 'session_hash';
+  if (scope.sessionHash) {
+    return { sql: `(${column} IS NULL OR ${column} = ?)`, params: [scope.sessionHash] };
+  }
+  return { sql: `${column} IS NULL`, params: [] };
+}
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS transactions (
   id              TEXT PRIMARY KEY,
@@ -20,7 +33,9 @@ CREATE TABLE IF NOT EXISTS transactions (
   installment_no  INTEGER,
   installment_total INTEGER,
   is_refund       INTEGER NOT NULL DEFAULT 0,
-  transfer_manual INTEGER NOT NULL DEFAULT 0
+  transfer_manual INTEGER NOT NULL DEFAULT 0,
+  session_hash    TEXT,
+  created_at      TEXT
 );
 CREATE TABLE IF NOT EXISTS account_balances (
   account       TEXT PRIMARY KEY,
@@ -126,6 +141,15 @@ export function openDb(file = ':memory:'): Db {
   if (!names.has('transfer_manual')) {
     db.exec('ALTER TABLE transactions ADD COLUMN transfer_manual INTEGER NOT NULL DEFAULT 0');
   }
+  // isolamento por sessao do que o Open Finance sincroniza: bancos antigos
+  // ganham a coluna e as linhas existentes continuam globais (session_hash NULL).
+  if (!names.has('session_hash')) {
+    db.exec('ALTER TABLE transactions ADD COLUMN session_hash TEXT');
+  }
+  // a purga por retencao precisa da data de gravacao, nao da data do lancamento
+  if (!names.has('created_at')) {
+    db.exec('ALTER TABLE transactions ADD COLUMN created_at TEXT');
+  }
   // migracao de privacidade: isolamento por sessao anonima na demo publica.
   // Bancos antigos continuam legiveis: as linhas sem hash sao do uso local.
   for (const table of ['manual_entries', 'recurring_templates', 'budgets']) {
@@ -168,16 +192,19 @@ export function openDb(file = ':memory:'): Db {
   db.exec('CREATE INDEX IF NOT EXISTS idx_tx_source ON transactions (source)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_tx_merchant ON transactions (merchant)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_tx_invoice ON transactions (invoice_month)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_tx_session ON transactions (session_hash)');
   // o id ja e derivado de (conta, data, valor, estabelecimento). Um indice unico nessa
   // mesma tupla apagava compras legitimamente repetidas (duas passagens iguais no mesmo
   // dia); quem garante o dedupe do reimport e o id + o fitid.
   db.exec('DROP INDEX IF EXISTS ux_tx_dedupe');
   // bancos entregam um identificador estavel por lancamento (FITID / "Identificador").
   // Quando existe, ele manda no dedupe: mudar a descricao nao cria linha nova.
+  // o mesmo fitid pode existir em sessoes diferentes: o indice inclui o escopo
+  db.exec('DROP INDEX IF EXISTS ux_tx_fitid');
   db.exec(`DELETE FROM transactions WHERE fitid IS NOT NULL AND rowid NOT IN (
-    SELECT MIN(rowid) FROM transactions WHERE fitid IS NOT NULL GROUP BY account, fitid
+    SELECT MIN(rowid) FROM transactions WHERE fitid IS NOT NULL GROUP BY account, fitid, COALESCE(session_hash, '')
   )`);
-  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS ux_tx_fitid ON transactions (account, fitid) WHERE fitid IS NOT NULL');
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS ux_tx_fitid ON transactions (account, fitid, COALESCE(session_hash, '')) WHERE fitid IS NOT NULL");
   db.exec('CREATE INDEX IF NOT EXISTS idx_manual_date ON manual_entries (posted_at)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_manual_category ON manual_entries (category)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_manual_account ON manual_entries (account)');
@@ -189,12 +216,14 @@ export function openDb(file = ':memory:'): Db {
 }
 
 /** Insere ignorando duplicatas (mesma conta, data, valor e estabelecimento). */
-export function insertTransactions(db: Db, rows: TransactionRow[]): { inserted: number; duplicates: number } {
+export function insertTransactions(db: Db, rows: TransactionRow[], scope: Scope = {}): { inserted: number; duplicates: number } {
   const stmt = db.prepare(`
     INSERT OR IGNORE INTO transactions
-      (id, fitid, account, posted_at, amount_cents, description, merchant, category, category_source, source, is_internal_transfer, invoice_month, installment_no, installment_total, is_refund, transfer_manual)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (id, fitid, account, posted_at, amount_cents, description, merchant, category, category_source, source, is_internal_transfer, invoice_month, installment_no, installment_total, is_refund, transfer_manual, session_hash, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
+  const sessionHash = scope.sessionHash ?? null;
+  const createdAt = new Date().toISOString();
   let inserted = 0;
   db.exec('BEGIN');
   try {
@@ -203,7 +232,7 @@ export function insertTransactions(db: Db, rows: TransactionRow[]): { inserted: 
         r.id, r.fitid ?? null, r.account, r.postedAt, r.amountCents,
         r.description, r.merchant, r.category, r.categorySource, r.source ?? 'sample', r.isInternalTransfer ? 1 : 0,
         r.invoiceMonth ?? null, r.installmentNo ?? null, r.installmentTotal ?? null,
-        r.isRefund ? 1 : 0, r.transferManual ?? 0,
+        r.isRefund ? 1 : 0, r.transferManual ?? 0, sessionHash, createdAt,
       );
       inserted += Number(res.changes);
     }
@@ -215,13 +244,15 @@ export function insertTransactions(db: Db, rows: TransactionRow[]): { inserted: 
   return { inserted, duplicates: rows.length - inserted };
 }
 
-export function countTransactions(db: Db): number {
-  const row = db.prepare('SELECT COUNT(*) AS n FROM transactions').get() as { n: number };
+export function countTransactions(db: Db, scope: Scope = {}): number {
+  const filter = sessionFilter(scope);
+  const row = db.prepare(`SELECT COUNT(*) AS n FROM transactions WHERE ${filter.sql}`).get(...filter.params) as { n: number };
   return Number(row.n);
 }
 
-export function countBySource(db: Db): { sample: number; imported: number } {
-  const rows = db.prepare('SELECT source, COUNT(*) AS n FROM transactions GROUP BY source').all() as { source: string; n: number }[];
+export function countBySource(db: Db, scope: Scope = {}): { sample: number; imported: number } {
+  const filter = sessionFilter(scope);
+  const rows = db.prepare(`SELECT source, COUNT(*) AS n FROM transactions WHERE ${filter.sql} GROUP BY source`).all(...filter.params) as { source: string; n: number }[];
   const out = { sample: 0, imported: 0 };
   for (const r of rows) {
     if (r.source === 'imported') out.imported = Number(r.n);
@@ -230,8 +261,9 @@ export function countBySource(db: Db): { sample: number; imported: number } {
   return out;
 }
 
-export function deleteImported(db: Db): number {
-  const res = db.prepare("DELETE FROM transactions WHERE source = 'imported'").run();
+export function deleteImported(db: Db, scope: Scope = {}): number {
+  const filter = sessionFilter(scope);
+  const res = db.prepare(`DELETE FROM transactions WHERE source = 'imported' AND ${filter.sql}`).run(...filter.params);
   return Number(res.changes);
 }
 
@@ -245,7 +277,9 @@ export function setAccountBalance(db: Db, account: string, balanceCents: number,
   db.prepare('INSERT INTO account_balances (account, balance_cents, as_of) VALUES (?, ?, ?) ON CONFLICT(account) DO UPDATE SET balance_cents = excluded.balance_cents, as_of = excluded.as_of').run(account, balanceCents, asOf);
 }
 
-export function countCrossAccountDuplicates(db: Db): number {
+export function countCrossAccountDuplicates(db: Db, scope: Scope = {}): number {
+  const filterA = sessionFilter(scope, 'a');
+  const filterB = sessionFilter(scope, 'b');
   const row = db.prepare(`
     SELECT COUNT(DISTINCT a.id) AS n
     FROM transactions a
@@ -253,22 +287,25 @@ export function countCrossAccountDuplicates(db: Db): number {
       AND a.amount_cents = b.amount_cents
       AND a.merchant = b.merchant
       AND a.account <> b.account
-  `).get() as { n: number };
+    WHERE ${filterA.sql} AND ${filterB.sql}
+  `).get(...filterA.params, ...filterB.params) as { n: number };
   return Number(row.n);
 }
 
-export function distinctAccounts(db: Db): string[] {
-  const rows = db.prepare('SELECT DISTINCT account FROM transactions ORDER BY account').all() as { account: string }[];
+export function distinctAccounts(db: Db, scope: Scope = {}): string[] {
+  const filter = sessionFilter(scope);
+  const rows = db.prepare(`SELECT DISTINCT account FROM transactions WHERE ${filter.sql} ORDER BY account`).all(...filter.params) as { account: string }[];
   return rows.map((r) => String(r.account));
 }
 
 /** Marca pares de lancamentos que parecem transferencia entre contas proprias. */
-export function detectInternalTransfers(db: Db): number {
+export function detectInternalTransfers(db: Db, scope: Scope = {}): number {
+  const filter = sessionFilter(scope);
   // reset only automatic ones; manual marks survive re-detection
-  db.exec('UPDATE transactions SET is_internal_transfer = 0 WHERE transfer_manual = 0');
+  db.prepare(`UPDATE transactions SET is_internal_transfer = 0 WHERE transfer_manual = 0 AND ${filter.sql}`).run(...filter.params);
   const rows = db
-    .prepare('SELECT id, account, posted_at, amount_cents, merchant, transfer_manual FROM transactions')
-    .all() as { id: string; account: string; posted_at: string; amount_cents: number; merchant: string; transfer_manual: number }[];
+    .prepare(`SELECT id, account, posted_at, amount_cents, merchant, transfer_manual FROM transactions WHERE ${filter.sql}`)
+    .all(...filter.params) as { id: string; account: string; posted_at: string; amount_cents: number; merchant: string; transfer_manual: number }[];
   const byKey = new Map<string, typeof rows>();
   for (const r of rows) {
     const key = `${Math.abs(r.amount_cents)}`;
@@ -318,18 +355,21 @@ const ma = a.merchant.toLowerCase().replace(/^enviado\s+/, '');
 }
 
 /** Marca manualmente um lançamento como transferência interna (ou desfaz). */
-export function markInternalTransfer(db: Db, id: string, value: boolean): boolean {
-  const row = db.prepare('SELECT id FROM transactions WHERE id = ?').get(id) as { id: string } | undefined;
+export function markInternalTransfer(db: Db, id: string, value: boolean, scope: Scope = {}): boolean {
+  const filter = sessionFilter(scope);
+  const row = db.prepare(`SELECT id FROM transactions WHERE id = ? AND ${filter.sql}`).get(id, ...filter.params) as { id: string } | undefined;
   if (!row) return false;
-  db.prepare('UPDATE transactions SET is_internal_transfer = ?, transfer_manual = ? WHERE id = ?').run(value ? 1 : 0, value ? 1 : -1, id);
+  db.prepare(`UPDATE transactions SET is_internal_transfer = ?, transfer_manual = ? WHERE id = ? AND ${filter.sql}`)
+    .run(value ? 1 : 0, value ? 1 : -1, id, ...filter.params);
   return true;
 }
 
 /** Marca um crédito como estorno: sai do total de receitas. */
-export function markRefund(db: Db, id: string, value: boolean): boolean {
-  const row = db.prepare('SELECT id FROM transactions WHERE id = ?').get(id) as { id: string } | undefined;
+export function markRefund(db: Db, id: string, value: boolean, scope: Scope = {}): boolean {
+  const filter = sessionFilter(scope);
+  const row = db.prepare(`SELECT id FROM transactions WHERE id = ? AND ${filter.sql}`).get(id, ...filter.params) as { id: string } | undefined;
   if (!row) return false;
-  db.prepare('UPDATE transactions SET is_refund = ? WHERE id = ?').run(value ? 1 : 0, id);
+  db.prepare(`UPDATE transactions SET is_refund = ? WHERE id = ? AND ${filter.sql}`).run(value ? 1 : 0, id, ...filter.params);
   return true;
 }
 
@@ -342,8 +382,10 @@ export function setOverrideCategory(db: Db, merchant: string, category: string):
   db.prepare('INSERT INTO category_overrides (merchant, category) VALUES (?, ?) ON CONFLICT(merchant) DO UPDATE SET category = excluded.category, updated_at = datetime(\'now\')').run(merchant, category);
 }
 
-export function applyOverridesToTransactions(db: Db, merchant: string, category: string): number {
-  const res = db.prepare('UPDATE transactions SET category = ?, category_source = \'manual\' WHERE merchant = ?').run(category, merchant);
+export function applyOverridesToTransactions(db: Db, merchant: string, category: string, scope: Scope = {}): number {
+  const filter = sessionFilter(scope);
+  const res = db.prepare(`UPDATE transactions SET category = ?, category_source = 'manual' WHERE merchant = ? AND ${filter.sql}`)
+    .run(category, merchant, ...filter.params);
   return Number(res.changes ?? 0);
 }
 export function listBudgets(db: Db, month: string, scope: Scope = {}): { category: string; limitCents: number }[] {

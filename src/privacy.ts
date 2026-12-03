@@ -120,6 +120,8 @@ export interface SessionData {
   budgets: unknown[];
   /** conexoes de Open Finance da sessao, sem o id do item no agregador */
   openFinanceItems: unknown[];
+  /** lancamentos sincronizados pela sessao (os globais ficam fora do escopo) */
+  transactions: unknown[];
 }
 
 /** Portabilidade (art. 18, V): devolve os dados da sessao em formato estruturado. */
@@ -135,13 +137,21 @@ export function sessionData(db: Db, sessionHash: string): SessionData {
     ? []
     : db.prepare(`SELECT id, provider, label, status, created_at, last_sync_at, revoked_at
         FROM of_items WHERE session_hash = ? ORDER BY created_at DESC`).all(sessionHash) as unknown[];
-  return { consent: currentConsent(db, sessionHash), manualEntries, recurringTemplates, budgets, openFinanceItems };
+  // So as linhas gravadas por esta sessao; fitid fica de fora porque carrega o
+  // identificador do agregador. A amostra e as importacoes locais sao globais.
+  const transactions = existingTables(db, ['transactions']).length === 0
+    ? []
+    : db.prepare(`SELECT id, account, posted_at, amount_cents, description, merchant, category,
+          category_source, source, is_internal_transfer, invoice_month, installment_no,
+          installment_total, is_refund, transfer_manual
+        FROM transactions WHERE session_hash = ? ORDER BY posted_at DESC, id DESC`).all(sessionHash) as unknown[];
+  return { consent: currentConsent(db, sessionHash), manualEntries, recurringTemplates, budgets, openFinanceItems, transactions };
 }
 
 /** Exclusao (art. 18, VI) de todos os dados associados a sessao. */
 export function deleteSessionData(db: Db, sessionHash: string): Record<string, number> {
   const removed: Record<string, number> = {};
-  for (const table of existingTables(db, ['manual_entries', 'recurring_templates', 'budgets', 'consents', 'of_items'])) {
+  for (const table of existingTables(db, ['manual_entries', 'recurring_templates', 'budgets', 'consents', 'of_items', 'transactions'])) {
     const res = db.prepare(`DELETE FROM ${table} WHERE session_hash = ?`).run(sessionHash);
     removed[table] = Number(res.changes ?? 0);
   }
@@ -154,7 +164,7 @@ export function deleteExpiredSessionData(db: Db, days = 30): number {
   // senao a comparacao de texto erra na mesma data ("T" > " ").
   const cutoff = new Date(Date.now() - days * 86400000).toISOString();
   let total = 0;
-  for (const table of existingTables(db, ['manual_entries', 'recurring_templates', 'budgets', 'consents', 'of_items'])) {
+  for (const table of existingTables(db, ['manual_entries', 'recurring_templates', 'budgets', 'consents', 'of_items', 'transactions'])) {
     const res = db.prepare(`DELETE FROM ${table} WHERE session_hash IS NOT NULL AND session_hash <> '' AND created_at < ?`).run(cutoff);
     total += Number(res.changes ?? 0);
   }

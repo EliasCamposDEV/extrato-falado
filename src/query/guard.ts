@@ -1,5 +1,6 @@
-import type { Db } from '../db.ts';
+import { sessionFilter, type Db } from '../db.ts';
 import { stripAccents } from '../ingest/normalize.ts';
+import type { Scope } from '../privacy.ts';
 import type { QuerySpec } from './spec.ts';
 
 export interface GuardResult {
@@ -18,7 +19,7 @@ const MIN_MATCH = 5;
  * "quanto enviei para fulano" vira o total de todos os lancamentos, um numero
  * errado com cara de certo.
  */
-export function applyEntityGuard(db: Db, spec: QuerySpec, question: string): GuardResult {
+export function applyEntityGuard(db: Db, spec: QuerySpec, question: string, scope: Scope = {}): GuardResult {
   const filters = spec.filters;
   // o planner ja filtrou por algo: nao atropela a decisao dele
   if (filters.text || filters.merchants?.length || filters.categories?.length) return { spec };
@@ -26,9 +27,10 @@ export function applyEntityGuard(db: Db, spec: QuerySpec, question: string): Gua
   const q = stripAccents(question).toLowerCase();
   if (q.length < MIN_MATCH) return { spec };
 
+  const session = sessionFilter(scope);
   const rows = db
-    .prepare('SELECT DISTINCT merchant FROM transactions WHERE length(merchant) >= ?')
-    .all(MIN_MATCH) as { merchant: string }[];
+    .prepare(`SELECT DISTINCT merchant FROM transactions WHERE length(merchant) >= ? AND ${session.sql}`)
+    .all(MIN_MATCH, ...session.params) as { merchant: string }[];
 
   let best: string | null = null;
   for (const row of rows) {

@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { openDb, countTransactions, countBySource, deleteImported, distinctAccounts, detectInternalTransfers, applyOverridesToTransactions, setOverrideCategory, upsertBudget, deleteBudget, markInternalTransfer, markRefund, type Db } from './db.ts';
+import { openDb, countTransactions, countBySource, deleteImported, distinctAccounts, detectInternalTransfers, applyOverridesToTransactions, setOverrideCategory, upsertBudget, deleteBudget, markInternalTransfer, markRefund, sessionFilter, type Db } from './db.ts';
 import { importExtrato, importPdf, importRows } from './ingest/import.ts';
 import { accountLabel, toParsedRows } from './ingest/openfinance.ts';
 import {
@@ -151,16 +151,20 @@ function secureRequest(req: IncomingMessage): boolean {
 
 /** Sessao anonima: o valor bruto fica so no cookie; no banco guarda-se o hash. */
 function sessionScope(req: IncomingMessage, res: ServerResponse): Scope {
-  if (!PUBLIC_DEMO) return {};
   // Em HTTPS o cookie usa o prefixo __Host-: o navegador recusa que outro
   // subdominio defina esse nome, o que fecha a fixacao de sessao por cookie toss.
   const secure = secureRequest(req);
   const name = secure ? HOST_COOKIE : SESSION_COOKIE;
-  let sid = cookieValue(req, name);
-  if (!/^[a-f0-9]{48}$/.test(sid)) {
-    sid = newSessionId();
+  const existing = cookieValue(req, name);
+  const hadSession = /^[a-f0-9]{48}$/.test(existing);
+  const sid = hadSession ? existing : newSessionId();
+  if (!hadSession) {
     appendCookie(res, `${name}=${sid}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_MAX_AGE}${secure ? '; Secure' : ''}`);
   }
+  // Fora da demo, a primeira visita ainda nao trouxe cookie: vale o escopo da
+  // instalacao (dados antigos sem hash) e a partir da proxima requisicao o
+  // navegador passa a isolar o que sincroniza. Na demo sempre ha sessao.
+  if (!PUBLIC_DEMO && !hadSession) return {};
   return { sessionHash: hashSession(sid) };
 }
 
@@ -548,11 +552,11 @@ async function answerQuestion(body: Record<string, unknown>, scope: Scope): Prom
     }
   }
 
-  const guarded = applyEntityGuard(db, spec, question);
+  const guarded = applyEntityGuard(db, spec, question, scope);
   spec = guarded.spec;
 
-  const { sql, params } = compileSpec(spec);
-  const outcome = executeSpec(db, spec);
+  const { sql, params } = compileSpec(spec, scope);
+  const outcome = executeSpec(db, spec, scope);
   const elapsed = Math.round(performance.now() - started);
 
   return {
@@ -666,7 +670,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse): Promis
       const base = { ok: true, ephemeral: EPHEMERAL, limits, ...access };
       // demo publica nao revela contagens, contas nem fontes para quem so le
       if (AUTH_ENABLED || PUBLIC_DEMO) return sendJson(res, 200, base);
-      return sendJson(res, 200, { ...base, planner: planner.name, transactions: countTransactions(db), sources: countBySource(db), accounts: distinctAccounts(db) });
+      return sendJson(res, 200, { ...base, planner: planner.name, transactions: countTransactions(db, scope), sources: countBySource(db, scope), accounts: distinctAccounts(db, scope) });
     }
 
     // ---- Privacidade: consentimento, direitos do titular e retencao ----
@@ -702,7 +706,6 @@ export async function handler(req: IncomingMessage, res: ServerResponse): Promis
     }
 
     if (url.pathname === '/api/me' && (req.method === 'GET' || req.method === 'DELETE')) {
-      if (!PUBLIC_DEMO) throw new HttpError(404, 'rota inexistente');
       const hash = scope.sessionHash ?? '';
       if (req.method === 'GET') return sendJson(res, 200, sessionData(db, hash));
       const removed = deleteSessionData(db, hash);
@@ -722,7 +725,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse): Promis
       const source = url.searchParams.get('source') ?? undefined;
       const account = url.searchParams.get('account') ?? undefined;
       return sendJson(res, 200, {
-        items: invoices(db, source && source !== 'all' ? source : undefined, account ?? undefined),
+        items: invoices(db, source && source !== 'all' ? source : undefined, account ?? undefined, scope),
       });
     }
 
@@ -780,7 +783,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse): Promis
       const period = periodFromQuery(url);
       return sendJson(res, 200, {
         month: period.to.slice(0, 7),
-        items: transactions(db, period, limit, source && source !== 'all' ? source : undefined, account, includeInternal, invoiceMonthParam(url)),
+        items: transactions(db, period, limit, source && source !== 'all' ? source : undefined, account, includeInternal, invoiceMonthParam(url), scope),
       });
     }
 
@@ -789,7 +792,9 @@ export async function handler(req: IncomingMessage, res: ServerResponse): Promis
     if (explainMatch && req.method === 'GET') {
       const id = decodeURIComponent(explainMatch[1] ?? '');
       if (!id) throw new HttpError(400, 'id obrigatorio');
-      const row = db.prepare('SELECT description, merchant, category, category_source FROM transactions WHERE id = ?').get(id) as
+      const session = sessionFilter(scope);
+      const row = db.prepare(`SELECT description, merchant, category, category_source FROM transactions WHERE id = ? AND ${session.sql}`)
+        .get(id, ...session.params) as
         | { description: string; merchant: string; category: string; category_source: string }
         | undefined;
       if (!row) throw new HttpError(404, 'lancamento nao encontrado');
@@ -813,28 +818,30 @@ export async function handler(req: IncomingMessage, res: ServerResponse): Promis
       const internalTransfer = typeof body.internalTransfer === 'boolean' ? body.internalTransfer : null;
       const refund = typeof body.refund === 'boolean' ? body.refund : null;
       if (internalTransfer !== null) {
-        const ok = markInternalTransfer(db, id, internalTransfer);
+        const ok = markInternalTransfer(db, id, internalTransfer, scope);
         if (!ok) throw new HttpError(404, 'lancamento nao encontrado');
         return sendJson(res, 200, { ok: true, id, internalTransfer });
       }
       if (refund !== null) {
-        const ok = markRefund(db, id, refund);
+        const ok = markRefund(db, id, refund, scope);
         if (!ok) throw new HttpError(404, 'lancamento nao encontrado');
         return sendJson(res, 200, { ok: true, id, refund });
       }
       if (!category) throw new HttpError(400, 'categoria obrigatoria');
       if (category.length > 60) throw new HttpError(400, 'categoria muito longa');
-      const row = db.prepare('SELECT merchant FROM transactions WHERE id = ?').get(id) as { merchant: string } | undefined;
+      const session = sessionFilter(scope);
+      const row = db.prepare(`SELECT merchant FROM transactions WHERE id = ? AND ${session.sql}`).get(id, ...session.params) as { merchant: string } | undefined;
       if (!row) throw new HttpError(404, 'lancamento nao encontrado');
       // applyAll reclassifica TODAS as linhas do merchant em todos os meses (inclusive as
       // manualmente categorizadas de forma diferente). Comportamento intencional: "ensinar"
       // o app a partir de uma correcao. Para restringir, filtrar category_source <> 'manual'.
       if (applyAll) {
-        const changed = applyOverridesToTransactions(db, row.merchant, category);
+        const changed = applyOverridesToTransactions(db, row.merchant, category, scope);
         setOverrideCategory(db, row.merchant, category);
         return sendJson(res, 200, { ok: true, id, category, applyAll, changes: changed });
       } else {
-        const upd = db.prepare('UPDATE transactions SET category = ?, category_source = \'manual\' WHERE id = ?').run(category, id);
+        const upd = db.prepare(`UPDATE transactions SET category = ?, category_source = 'manual' WHERE id = ? AND ${session.sql}`)
+          .run(category, id, ...session.params);
         return sendJson(res, 200, { ok: true, id, category, applyAll, changes: Number(upd.changes ?? 0) });
       }
     }
@@ -1024,17 +1031,17 @@ export async function handler(req: IncomingMessage, res: ServerResponse): Promis
       if (result.read > 0 || result.reportedBalanceCents !== null) {
         db.exec("DELETE FROM transactions WHERE source = 'sample'");
       }
-      const transfers = detectInternalTransfers(db);
+      const transfers = detectInternalTransfers(db, scope);
       const source = 'imported';
       // o recibo mostra o mes do arquivo importado, nao o mes corrente nem o de outro extrato
       const importedMonth = result.month;
       return sendJson(res, 200, {
         ...result,
         month: importedMonth,
-        summary: summary(db, monthFromIso(importedMonth), planner.name, source),
-        sources: countBySource(db),
+        summary: summary(db, monthFromIso(importedMonth), planner.name, source, undefined, undefined, undefined, undefined, scope),
+        sources: countBySource(db, scope),
         transfers,
-        accounts: distinctAccounts(db),
+        accounts: distinctAccounts(db, scope),
       });
     }
 
@@ -1046,12 +1053,13 @@ export async function handler(req: IncomingMessage, res: ServerResponse): Promis
         throw new HttpError(400, "modo de reset invalido: use 'imported', 'sample' ou 'all'");
       }
       if (mode === 'imported') {
-        const removed = deleteImported(db);
+        // so o que esta no alcance da sessao: importacoes globais + as dela
+        const removed = deleteImported(db, scope);
         // reversivel: se nao sobrou nada, restaura a amostra ficticia
-        if (countTransactions(db) === 0) {
+        if (countTransactions(db, scope) === 0) {
           importExtrato(db, readFileSync(SAMPLE, 'utf8'), 'principal', 'sample');
         }
-        return sendJson(res, 200, { removed, sources: countBySource(db), summary: summary(db, monthFromIso(currentMonth()), planner.name), accounts: distinctAccounts(db) });
+        return sendJson(res, 200, { removed, sources: countBySource(db, scope), summary: summary(db, monthFromIso(currentMonth()), planner.name, undefined, undefined, undefined, undefined, undefined, scope), accounts: distinctAccounts(db, scope) });
       }
       if (mode === 'sample') {
         const cleared = clearAllUserData(db);
@@ -1183,7 +1191,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse): Promis
           const parsed = toParsedRows(txs, { provider: item.provider, redactPii });
           const label = accountLabel(account);
           const result = parsed.rows.length > 0
-            ? importRows(db, parsed.rows, label, 'imported', { redactPii })
+            ? importRows(db, parsed.rows, label, 'imported', { redactPii, sessionHash: scope.sessionHash })
             : null;
           inserted += result?.inserted ?? 0;
           duplicates += result?.duplicates ?? 0;
@@ -1207,8 +1215,8 @@ export async function handler(req: IncomingMessage, res: ServerResponse): Promis
           inserted,
           duplicates,
           skipped,
-          sources: countBySource(db),
-          transfers: detectInternalTransfers(db),
+          sources: countBySource(db, scope),
+          transfers: detectInternalTransfers(db, scope),
         });
       }
 

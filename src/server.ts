@@ -6,7 +6,20 @@ import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { openDb, countTransactions, countBySource, deleteImported, distinctAccounts, detectInternalTransfers, applyOverridesToTransactions, setOverrideCategory, upsertBudget, deleteBudget, markInternalTransfer, markRefund, type Db } from './db.ts';
-import { importExtrato, importPdf } from './ingest/import.ts';
+import { importExtrato, importPdf, importRows } from './ingest/import.ts';
+import { accountLabel, toParsedRows } from './ingest/openfinance.ts';
+import {
+  createItem,
+  ensureOpenFinanceTables,
+  getItem,
+  listItems,
+  markItemSynced,
+  revokeItem,
+  setItemStatus,
+  toPublicItem,
+} from './openfinance/store.ts';
+import { providerFromEnv, type OfProvider } from './openfinance/provider.ts';
+import { OfProviderError } from './openfinance/pluggy.ts';
 import { guessAccount } from './ingest/account.ts';
 import { parseDateToISO } from './ingest/normalize.ts';
 import { explainClassification } from './categorize/classify.ts';
@@ -300,6 +313,30 @@ if (isMain) {
 const planner: Planner = buildPlanner();
 const db: Db = openDb(DB_PATH);
 ensurePrivacyTables(db);
+ensureOpenFinanceTables(db);
+
+/**
+ * Provedor de Open Finance: avaliado uma vez, na primeira rota que precisa
+ * dele. Sem credenciais devolve null e a rota responde 501 em vez de 500.
+ */
+let ofProviderCache: OfProvider | null | undefined;
+function openFinanceProvider(): OfProvider | null {
+  if (ofProviderCache === undefined) ofProviderCache = providerFromEnv(process.env);
+  return ofProviderCache;
+}
+
+function openFinanceUnconfigured(): HttpError {
+  return new HttpError(501, 'Open Finance nao configurado (PLUGGY_CLIENT_ID/PLUGGY_CLIENT_SECRET)');
+}
+
+/** id da rota: `decodeURIComponent` de lixo lanca URIError e viraria 400 feio. */
+function itemIdFrom(match: RegExpMatchArray): string {
+  try {
+    return decodeURIComponent(match[1] ?? '');
+  } catch {
+    throw new HttpError(400, 'id de conexao invalido');
+  }
+}
 
 /**
  * `llm` e autorizacao separada: na demo publica, nenhuma pergunta vai a um
@@ -1054,6 +1091,136 @@ export async function handler(req: IncomingMessage, res: ServerResponse): Promis
       return sendJson(res, 200, { spec: parseSpec(await readJson(req)) });
     }
 
+    // ---- Open Finance: conexao com o agregador e sincronizacao ----
+    // A conexao e pessoal e exige credenciais reais: na demo nao existe.
+    if (url.pathname.startsWith('/api/openfinance/')) {
+      if (PUBLIC_DEMO) throw new HttpError(403, 'demo: conexao com banco nao esta disponivel');
+      const sessionHash = scope.sessionHash ?? '';
+
+      if (url.pathname === '/api/openfinance/connect' && req.method === 'POST') {
+        const provider = openFinanceProvider();
+        if (!provider) throw openFinanceUnconfigured();
+        const token = await provider.createConnectToken(sessionHash || 'local');
+        return sendJson(res, 200, { provider: provider.name, token: token.token });
+      }
+
+      if (url.pathname === '/api/openfinance/items' && req.method === 'GET') {
+        return sendJson(res, 200, { items: listItems(db, sessionHash).map(toPublicItem) });
+      }
+
+      if (url.pathname === '/api/openfinance/items' && req.method === 'POST') {
+        const provider = openFinanceProvider();
+        if (!provider) throw openFinanceUnconfigured();
+        const body = await readJson(req);
+        const externalId = typeof body.externalId === 'string' ? body.externalId.trim() : '';
+        if (!externalId || externalId.length > 200) {
+          throw new HttpError(400, 'informe o externalId da conexao (max 200 caracteres)');
+        }
+        // cada registro consulta o agregador: nao deixa virar metralhadora
+        if (!rateAllowed(`of-items:${sessionHash}`, 10)) {
+          throw new HttpError(429, 'muitas conexoes: aguarde um minuto');
+        }
+        const status = await provider.itemStatus(externalId);
+        let item;
+        try {
+          item = createItem(db, sessionHash, provider.name, externalId);
+        } catch (error) {
+          if (error instanceof Error && error.message === 'conexao ja registrada') {
+            throw new HttpError(409, error.message);
+          }
+          throw error;
+        }
+        // o rotulo e conveniencia: se o banco demorar, a conexao continua valida
+        let label: string | null = null;
+        if (status === 'ready') {
+          try {
+            const accounts = await provider.listAccounts(externalId);
+            if (accounts[0]) label = accountLabel(accounts[0]);
+          } catch {
+            label = null;
+          }
+        }
+        setItemStatus(db, item.id, status, label);
+        return sendJson(res, 201, toPublicItem(getItem(db, item.id, sessionHash) ?? item));
+      }
+
+      const ofSyncMatch = url.pathname.match(/^\/api\/openfinance\/items\/([^/]+)\/sync$/);
+      if (ofSyncMatch && req.method === 'POST') {
+        const provider = openFinanceProvider();
+        if (!provider) throw openFinanceUnconfigured();
+        const id = itemIdFrom(ofSyncMatch);
+        const item = getItem(db, id, sessionHash);
+        if (!item) throw new HttpError(404, 'conexao nao encontrada');
+        if (!rateAllowed(`of-sync:${sessionHash}`, 6)) {
+          throw new HttpError(429, 'muitas sincronizacoes: aguarde um minuto');
+        }
+
+        const accounts = await provider.listAccounts(item.externalId);
+        const receipt: unknown[] = [];
+        let inserted = 0;
+        let duplicates = 0;
+        let skipped = 0;
+        const redactPii = REDACT_PII || PUBLIC_DEMO;
+        // um ano por sincronizacao: o fitid cuida do que ja existe e puxar a
+        // vida inteira da conta a cada clique nao escala
+        const today = new Date();
+        const range = {
+          from: new Date(today.getTime() - 365 * 86_400_000).toISOString().slice(0, 10),
+          to: today.toISOString().slice(0, 10),
+        };
+        for (const account of accounts) {
+          const txs = await provider.listTransactions(item.externalId, account.id, range);
+          const parsed = toParsedRows(txs, { provider: item.provider, redactPii });
+          const label = accountLabel(account);
+          const result = parsed.rows.length > 0
+            ? importRows(db, parsed.rows, label, 'imported', { redactPii })
+            : null;
+          inserted += result?.inserted ?? 0;
+          duplicates += result?.duplicates ?? 0;
+          skipped += parsed.skipped;
+          receipt.push({
+            account: label,
+            read: parsed.rows.length,
+            inserted: result?.inserted ?? 0,
+            duplicates: result?.duplicates ?? 0,
+            skipped: parsed.skipped,
+          });
+        }
+        // mesma regra do /api/import: a partir de dado real, a amostra sai
+        if (inserted + duplicates > 0) {
+          db.exec("DELETE FROM transactions WHERE source = 'sample'");
+        }
+        markItemSynced(db, item.id);
+        return sendJson(res, 200, {
+          item: toPublicItem(getItem(db, item.id, sessionHash) ?? item),
+          accounts: receipt,
+          inserted,
+          duplicates,
+          skipped,
+          sources: countBySource(db),
+          transfers: detectInternalTransfers(db),
+        });
+      }
+
+      const ofItemMatch = url.pathname.match(/^\/api\/openfinance\/items\/([^/]+)$/);
+      if (ofItemMatch && req.method === 'DELETE') {
+        const provider = openFinanceProvider();
+        if (!provider) throw openFinanceUnconfigured();
+        const id = itemIdFrom(ofItemMatch);
+        const item = getItem(db, id, sessionHash);
+        if (!item) throw new HttpError(404, 'conexao nao encontrada');
+        // revoga primeiro no agregador: se falhar (OfProviderError -> 502), o
+        // item fica e a pessoa pode tentar de novo em vez de ficar com uma
+        // conexao ativa e invisivel aqui dentro
+        await provider.deleteItem(item.externalId);
+        revokeItem(db, id, sessionHash);
+        console.log('[lgpd] conexao de Open Finance revogada');
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+    }
+
     if (url.pathname.startsWith('/api/')) {
       return sendJson(res, 404, { error: 'rota inexistente' });
     }
@@ -1067,6 +1234,10 @@ export async function handler(req: IncomingMessage, res: ServerResponse): Promis
       return sendJson(res, 422, {
         error: 'Essa pergunta não parece ser sobre o extrato. Tente algo como "quanto gastei com mercado em outubro".',
       });
+    }
+    // falha do agregador nao e erro do pedido: 502, com mensagem sem segredo
+    if (err instanceof OfProviderError) {
+      return sendJson(res, 502, { error: err.message });
     }
     const message = err instanceof Error ? err.message : 'erro desconhecido';
     return sendJson(res, 400, { error: message });

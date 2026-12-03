@@ -32,6 +32,17 @@ export function redactDescription(text: string): string {
     .replace(/\d{8,}/g, '[NUMERO]');
 }
 
+/**
+ * Apagar/expurgar roda tambem em bancos criados antes de uma tabela existir
+ * (e em testes que abrem o banco sem o boot completo). Em vez de derrubar o
+ * handler inteiro por causa de schema antigo, so mexe no que existe.
+ */
+function existingTables(db: Db, names: string[]): string[] {
+  const rows = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: unknown }[];
+  const present = new Set(rows.map((row) => String(row.name)));
+  return names.filter((name) => present.has(name));
+}
+
 export function ensurePrivacyTables(db: Db): void {
   db.exec(`CREATE TABLE IF NOT EXISTS consents (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -107,6 +118,8 @@ export interface SessionData {
   manualEntries: unknown[];
   recurringTemplates: unknown[];
   budgets: unknown[];
+  /** conexoes de Open Finance da sessao, sem o id do item no agregador */
+  openFinanceItems: unknown[];
 }
 
 /** Portabilidade (art. 18, V): devolve os dados da sessao em formato estruturado. */
@@ -117,13 +130,18 @@ export function sessionData(db: Db, sessionHash: string): SessionData {
     .all(sessionHash) as unknown[];
   const budgets = db.prepare('SELECT * FROM budgets WHERE session_hash = ? ORDER BY month DESC, category')
     .all(sessionHash) as unknown[];
-  return { consent: currentConsent(db, sessionHash), manualEntries, recurringTemplates, budgets };
+  // Portabilidade sem o external_id: o id do agregador e credencial de acesso.
+  const openFinanceItems = existingTables(db, ['of_items']).length === 0
+    ? []
+    : db.prepare(`SELECT id, provider, label, status, created_at, last_sync_at, revoked_at
+        FROM of_items WHERE session_hash = ? ORDER BY created_at DESC`).all(sessionHash) as unknown[];
+  return { consent: currentConsent(db, sessionHash), manualEntries, recurringTemplates, budgets, openFinanceItems };
 }
 
 /** Exclusao (art. 18, VI) de todos os dados associados a sessao. */
 export function deleteSessionData(db: Db, sessionHash: string): Record<string, number> {
   const removed: Record<string, number> = {};
-  for (const table of ['manual_entries', 'recurring_templates', 'budgets', 'consents']) {
+  for (const table of existingTables(db, ['manual_entries', 'recurring_templates', 'budgets', 'consents', 'of_items'])) {
     const res = db.prepare(`DELETE FROM ${table} WHERE session_hash = ?`).run(sessionHash);
     removed[table] = Number(res.changes ?? 0);
   }
@@ -136,7 +154,7 @@ export function deleteExpiredSessionData(db: Db, days = 30): number {
   // senao a comparacao de texto erra na mesma data ("T" > " ").
   const cutoff = new Date(Date.now() - days * 86400000).toISOString();
   let total = 0;
-  for (const table of ['manual_entries', 'recurring_templates', 'budgets', 'consents']) {
+  for (const table of existingTables(db, ['manual_entries', 'recurring_templates', 'budgets', 'consents', 'of_items'])) {
     const res = db.prepare(`DELETE FROM ${table} WHERE session_hash IS NOT NULL AND session_hash <> '' AND created_at < ?`).run(cutoff);
     total += Number(res.changes ?? 0);
   }
@@ -146,7 +164,7 @@ export function deleteExpiredSessionData(db: Db, days = 30): number {
 /** Usado por /api/reset no modo "all": limita o escopo a esta instalacao. */
 export function clearAllUserData(db: Db): Record<string, number> {
   const removed: Record<string, number> = {};
-  for (const table of ['transactions', 'account_balances', 'manual_entries', 'recurring_templates', 'budgets', 'category_overrides', 'consents']) {
+  for (const table of existingTables(db, ['transactions', 'account_balances', 'manual_entries', 'recurring_templates', 'budgets', 'category_overrides', 'consents', 'of_items'])) {
     const res = db.prepare(`DELETE FROM ${table}`).run();
     removed[table] = Number(res.changes ?? 0);
   }

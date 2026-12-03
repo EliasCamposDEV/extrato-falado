@@ -18,12 +18,22 @@ const ENV_PORT = PORT + 3;
 const ENV_BASE = `http://127.0.0.1:${ENV_PORT}`;
 const HOP_PORT = PORT + 4;
 const HOP_BASE = `http://127.0.0.1:${HOP_PORT}`;
+const OF_PORT = PORT + 5;
+const OF_BASE = `http://127.0.0.1:${OF_PORT}`;
+const OF_OFF_PORT = PORT + 6;
+const OF_OFF_BASE = `http://127.0.0.1:${OF_OFF_PORT}`;
 
 let server: ChildProcess | null = null;
 let demoServer: ChildProcess | null = null;
 let llmServer: ChildProcess | null = null;
 let envServer: ChildProcess | null = null;
 let hopServer: ChildProcess | null = null;
+let ofServer: ChildProcess | null = null;
+let ofOffServer: ChildProcess | null = null;
+let pluggyStub: ReturnType<typeof createHttpServer> | null = null;
+let pluggyAuthCalls = 0;
+let pluggyConnectCalls = 0;
+let pluggyDeleteCalls = 0;
 let llmStub: ReturnType<typeof createHttpServer> | null = null;
 let llmCalls = 0;
 let dataDir = '';
@@ -223,7 +233,77 @@ before(async () => {
     serverErrors += chunk.toString();
   });
 
-  for (const base of [BASE, DEMO_BASE, LLM_BASE, ENV_BASE, HOP_BASE]) {
+  // agregador de Open Finance falso: exige x-api-key e devolve uma conta e
+  // duas transacoes fixas. O cliente real (src/openfinance/pluggy.ts) e quem
+  // fala com ele, entao o teste cobre o caminho HTTP inteiro.
+  const pluggy = createHttpServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const reply = (status: number, body: unknown) => {
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(body));
+    };
+    req.resume();
+    req.on('end', () => {
+      if (url.pathname === '/auth') {
+        pluggyAuthCalls += 1;
+        return reply(200, { apiKey: 'stub-key' });
+      }
+      if (req.headers['x-api-key'] !== 'stub-key') return reply(401, { message: 'missing api key' });
+      if (url.pathname === '/connect_token') {
+        pluggyConnectCalls += 1;
+        return reply(200, { accessToken: 'stub-token' });
+      }
+      if (url.pathname === '/accounts') {
+        return reply(200, {
+          results: [{ id: 'acc-1', name: 'Banco Teste', type: 'BANK', number: '1234', bankName: 'Banco Teste' }],
+        });
+      }
+      if (url.pathname === '/v2/transactions') {
+        return reply(200, {
+          results: [
+            { id: 'tx-1', date: '2026-10-01T00:00:00.000Z', amount: 1000, type: 'CREDIT', description: 'PIX recebido' },
+            { id: 'tx-2', date: '2026-10-02T00:00:00.000Z', amount: 250.5, type: 'DEBIT', description: 'Mercado' },
+          ],
+          page: 1,
+          totalPages: 1,
+        });
+      }
+      if (url.pathname.startsWith('/items/') && req.method === 'DELETE') {
+        pluggyDeleteCalls += 1;
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      if (url.pathname.startsWith('/items/') && req.method === 'GET') {
+        return reply(200, { id: url.pathname.slice('/items/'.length), status: 'UPDATED' });
+      }
+      reply(404, { message: 'not found' });
+    });
+  });
+  pluggyStub = pluggy;
+  await new Promise<void>((resolve) => pluggy.listen(0, '127.0.0.1', resolve));
+  const pluggyPort = (pluggy.address() as { port: number }).port;
+
+  ofServer = spawnServer(OF_PORT, 'of-test.db', {
+    PLUGGY_CLIENT_ID: 'id-de-teste',
+    PLUGGY_CLIENT_SECRET: 'segredo-de-teste',
+    PLUGGY_BASE_URL: `http://127.0.0.1:${pluggyPort}`,
+  });
+  ofServer.stderr?.on('data', (chunk: Buffer) => {
+    serverErrors += chunk.toString();
+  });
+
+  // sem credenciais: as rotas de conexao respondem 501, nao 500
+  ofOffServer = spawnServer(OF_OFF_PORT, 'of-off-test.db', {
+    PLUGGY_CLIENT_ID: '',
+    PLUGGY_CLIENT_SECRET: '',
+    PLUGGY_BASE_URL: '',
+  });
+  ofOffServer.stderr?.on('data', (chunk: Buffer) => {
+    serverErrors += chunk.toString();
+  });
+
+  for (const base of [BASE, DEMO_BASE, LLM_BASE, ENV_BASE, HOP_BASE, OF_BASE, OF_OFF_BASE]) {
     let up = false;
     for (let attempt = 0; attempt < 100; attempt++) {
       try {
@@ -243,7 +323,7 @@ before(async () => {
 
 after(async () => {
   // no Windows o arquivo do SQLite continua travado até o processo morrer de fato
-  for (const child of [server, demoServer, llmServer, envServer, hopServer]) {
+  for (const child of [server, demoServer, llmServer, envServer, hopServer, ofServer, ofOffServer]) {
     if (!child) continue;
     await new Promise<void>((resolve) => {
       child.once('exit', () => resolve());
@@ -255,6 +335,11 @@ after(async () => {
   await new Promise<void>((resolve) => {
     if (!llmStub) return resolve();
     llmStub.close(() => resolve());
+  });
+  pluggyStub?.closeAllConnections();
+  await new Promise<void>((resolve) => {
+    if (!pluggyStub) return resolve();
+    pluggyStub.close(() => resolve());
   });
   try {
     rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -1336,4 +1421,117 @@ test('rate limit por IP confia na entrada do meio com TRUST_PROXY_HOPS=2', async
   // o 300o request ainda cabe no balde; o 301o estoura o IP confiavel
   assert.equal(statuses[298], 200);
   assert.equal(statuses[299], 429);
+});
+
+// ---- Open Finance ----
+
+function ofCall(path: string, init?: RequestInit): Promise<Reply> {
+  return callAt(OF_BASE, path, init);
+}
+
+function ofPost(path: string, body: unknown): Promise<Reply> {
+  return ofCall(path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+test('open finance: connect devolve token do agregador', async () => {
+  const before = pluggyConnectCalls;
+  const { status, body } = await ofPost('/api/openfinance/connect', {});
+  assert.equal(status, 200);
+  assert.equal(body.provider, 'pluggy');
+  assert.equal(body.token, 'stub-token');
+  // o stub so responde /connect_token com x-api-key: a chamada chegou mesmo
+  assert.equal(pluggyConnectCalls, before + 1);
+  assert.ok(pluggyAuthCalls > 0, 'o cliente precisa ter feito /auth');
+});
+
+test('open finance: registra conexao sem devolver o id do agregador', async () => {
+  const { status, body } = await ofPost('/api/openfinance/items', { externalId: 'item-1' });
+  assert.equal(status, 201, JSON.stringify(body));
+  assert.equal(body.provider, 'pluggy');
+  assert.equal(body.status, 'ready');
+  assert.equal(body.label, 'Banco Teste conta ****1234');
+  assert.equal(body.externalId, undefined);
+  assert.equal(body.external_id, undefined);
+
+  const list = await ofCall('/api/openfinance/items');
+  assert.equal(list.status, 200);
+  assert.equal(list.body.items.length, 1);
+  assert.equal(JSON.stringify(list.body).includes('item-1'), false, 'o externalId nao pode sair na resposta');
+});
+
+test('open finance: sync importa e a segunda sync nao duplica', async () => {
+  const items = await ofCall('/api/openfinance/items');
+  const id = items.body.items[0].id;
+
+  const first = await ofPost(`/api/openfinance/items/${id}/sync`, {});
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  assert.equal(first.body.inserted, 2);
+  assert.equal(first.body.duplicates, 0);
+  assert.equal(first.body.skipped, 0);
+  assert.equal(first.body.accounts[0].account, 'Banco Teste conta ****1234');
+
+  const second = await ofPost(`/api/openfinance/items/${id}/sync`, {});
+  assert.equal(second.status, 200, JSON.stringify(second.body));
+  assert.equal(second.body.inserted, 0);
+  assert.equal(second.body.duplicates, 2);
+});
+
+test('open finance: registrar a mesma conexao duas vezes responde 409', async () => {
+  const duplicate = await ofPost('/api/openfinance/items', { externalId: 'item-1' });
+  assert.equal(duplicate.status, 409);
+});
+
+test('open finance: DELETE revoga no agregador e some da lista', async () => {
+  const second = await ofPost('/api/openfinance/items', { externalId: 'item-2' });
+  assert.equal(second.status, 201, JSON.stringify(second.body));
+  const before = pluggyDeleteCalls;
+
+  const removed = await ofCall(`/api/openfinance/items/${second.body.id}`, { method: 'DELETE' });
+  assert.equal(removed.status, 204);
+  assert.equal(pluggyDeleteCalls, before + 1);
+
+  const list = await ofCall('/api/openfinance/items');
+  assert.equal(list.body.items.length, 1, 'a conexao revogada sai da lista');
+});
+
+test('open finance: demo responde 403 e instalacao sem credenciais responde 501', async () => {
+  const blocked = await demoCall('/api/openfinance/connect', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(blocked.status, 403);
+
+  const unconfigured = await callAt(OF_OFF_BASE, '/api/openfinance/connect', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(unconfigured.status, 501);
+
+  // listar continua funcionando sem credenciais: so le o banco local
+  const list = await callAt(OF_OFF_BASE, '/api/openfinance/items');
+  assert.equal(list.status, 200);
+  assert.deepEqual(list.body.items, []);
+});
+
+test('open finance: reset all apaga as conexoes', async () => {
+  const reset = await ofPost('/api/reset', { mode: 'all' });
+  assert.equal(reset.status, 200);
+  assert.ok(reset.body.cleared.of_items >= 1, JSON.stringify(reset.body.cleared));
+
+  const list = await ofCall('/api/openfinance/items');
+  assert.deepEqual(list.body.items, []);
+});
+test('open finance: id de conexao inexistente responde 404', async () => {
+  const sync = await ofPost('/api/openfinance/items/nao-existe/sync', {});
+  assert.equal(sync.status, 404);
+  const removed = await ofCall('/api/openfinance/items/nao-existe', { method: 'DELETE' });
+  assert.equal(removed.status, 404);
+  const malformed = await ofPost('/api/openfinance/items/%E0%A4%A/sync', {});
+  assert.equal(malformed.status, 400);
 });

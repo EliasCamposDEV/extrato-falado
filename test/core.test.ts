@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-import { openDb, insertTransactions, countTransactions, detectInternalTransfers, listBudgets, upsertBudget, deleteBudget } from '../src/db.ts';
+import { openDb, insertTransactions, countTransactions, deleteImported, detectInternalTransfers, listBudgets, upsertBudget, deleteBudget } from '../src/db.ts';
 import { parseCsv } from '../src/ingest/csv.ts';
 import { parseOfx } from '../src/ingest/ofx.ts';
 import { parseBbText, parseCaixaText, parsePdfText, parsePicPayText, parseSantanderConsolidadoText, parseSantanderExtratoText, pdfImages } from '../src/ingest/pdf.ts';
@@ -13,7 +13,8 @@ import { jpegSize } from '../src/ingest/jpeg.ts';
 import { selectOcrImages } from '../src/ingest/imageFilter.ts';
 import { ocrImages, type OcrWorkerFactory } from '../src/ingest/ocr.ts';
 import { clientIpFrom, parseTrustProxyHops } from '../src/net.ts';
-import { importExtrato, importPdf } from '../src/ingest/import.ts';
+import { importExtrato, importPdf, importRows } from '../src/ingest/import.ts';
+import type { ImportRow } from '../src/ingest/types.ts';
 import { normalizeMerchant, parseAmountToCents, parseDateToISO, transactionId } from '../src/ingest/normalize.ts';
 import { classify } from '../src/categorize/classify.ts';
 import { parseSpec, canonicalSpec } from '../src/query/spec.ts';
@@ -28,7 +29,7 @@ import { isValidIsoDate } from '../src/domain/dates.ts';
 import { unsafeDeployReason } from '../src/deploy.ts';
 import { guessAccount } from '../src/ingest/account.ts';
 import { invoiceMonthFromText, looksLikeCardStatement, normalizeInvoiceMonth, parseInstallment, stripInstallment } from '../src/domain/invoice.ts';
-import { invoices } from '../src/stats.ts';
+import { invoices, summary, transactions as listStatement } from '../src/stats.ts';
 import { redactDescription, deleteExpiredSessionData, ensurePrivacyTables } from '../src/privacy.ts';
 import { createManualEntry, createRecurringTemplate, listManualEntries, listManualWithVirtual, manualSummary, manualTotalsAndCategories } from '../src/manual.ts';
 
@@ -965,6 +966,97 @@ test('lgpd: retencao descarta so dados de sessao antigos', () => {
   );
   assert.equal((db.prepare('SELECT COUNT(*) AS n FROM consents').get() as { n: number }).n, 0);
   assert.equal((db.prepare('SELECT COUNT(*) AS n FROM budgets').get() as { n: number }).n, 0);
+});
+
+test('open finance: lancamentos sincronizados ficam isolados por sessao', () => {
+  const db = openDb(':memory:');
+  const a = { sessionHash: 'a'.repeat(64) };
+  const b = { sessionHash: 'b'.repeat(64) };
+  const rows: ImportRow[] = [
+    { postedAt: '2026-10-03', amountCents: 10000, description: 'Salario', fitid: 'of:pluggy:1' },
+    { postedAt: '2026-10-04', amountCents: -5000, description: 'Compra', fitid: 'of:pluggy:2' },
+  ];
+  // o mesmo extrato sincronizado por duas sessoes: ids e fitids nao colidem
+  importRows(db, rows, 'Conta Teste', 'imported', { sessionHash: a.sessionHash });
+  importRows(db, rows, 'Conta Teste', 'imported', { sessionHash: b.sessionHash });
+  // linha global (importacao local/amostra) continua visivel e e a unica sem sessao
+  insertTransactions(db, [{
+    id: 'global-1', account: 'principal', postedAt: '2026-10-05', amountCents: -100,
+    description: 'Global', merchant: 'Global', category: 'Outros', categorySource: 'rule', source: 'imported', fitid: null,
+  }]);
+
+  assert.equal(countTransactions(db, a), 3);
+  assert.equal(countTransactions(db, b), 3);
+  assert.equal(countTransactions(db), 1);
+
+  const period = { from: '2026-10-01', to: '2026-10-31' };
+  assert.equal(listStatement(db, period, 50, undefined, undefined, undefined, undefined, a).length, 3);
+  assert.equal(summary(db, period, 'teste', undefined, undefined, undefined, undefined, undefined, a).count, 3);
+  assert.equal(invoices(db, undefined, undefined, a).length, 0);
+
+  // purga por sessao: so a sessao A, e o global entra no alcance dela
+  assert.equal(deleteImported(db, a), 3);
+  assert.equal(countTransactions(db, a), 0);
+  assert.equal(countTransactions(db, b), 2);
+  assert.equal(countTransactions(db), 0);
+});
+
+test('lgpd: retencao apaga transacoes de sessao antigas e preserva as globais', () => {
+  const db = openDb(':memory:');
+  ensurePrivacyTables(db);
+  const insert = (id: string, hash: string | null, createdAt: string) => {
+    db.prepare(`INSERT INTO transactions
+      (id, account, posted_at, amount_cents, description, merchant, category, category_source, source, session_hash, created_at)
+      VALUES (?, 'principal', '2026-01-01', -100, 'Teste', 'Teste', 'Outros', 'rule', 'imported', ?, ?)`).run(id, hash, createdAt);
+  };
+  insert('antiga', 'a'.repeat(64), '2020-01-01T00:00:00.000Z');
+  insert('recente', 'b'.repeat(64), '2099-01-01T00:00:00.000Z');
+  insert('global', null, '2020-01-01T00:00:00.000Z');
+
+  assert.equal(deleteExpiredSessionData(db, 30), 1);
+  assert.deepEqual(
+    (db.prepare('SELECT id FROM transactions ORDER BY id').all() as { id: string }[]).map((r) => r.id),
+    ['global', 'recente'],
+  );
+});
+
+test('migracao: banco antigo ganha session_hash e convive com fitid igual em outra sessao', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tx-session-mig-'));
+  const file = join(dir, 'antigo.db');
+  const old = new DatabaseSync(file);
+  old.exec(`CREATE TABLE transactions (
+    id TEXT PRIMARY KEY,
+    fitid TEXT,
+    account TEXT NOT NULL DEFAULT 'principal',
+    posted_at TEXT NOT NULL,
+    amount_cents INTEGER NOT NULL,
+    description TEXT NOT NULL,
+    merchant TEXT NOT NULL,
+    category TEXT NOT NULL,
+    category_source TEXT NOT NULL
+  )`);
+  old.prepare(`INSERT INTO transactions (id, fitid, account, posted_at, amount_cents, description, merchant, category, category_source)
+    VALUES ('legado', 'of:pluggy:1', 'principal', '2026-01-02', -500, 'Compra', 'Compra', 'Outros', 'rule')`).run();
+  old.close();
+
+  const db = openDb(file);
+  try {
+    const columns = (db.prepare('PRAGMA table_info(transactions)').all() as { name: string }[]).map((c) => c.name);
+    assert.ok(columns.includes('session_hash'));
+    assert.ok(columns.includes('created_at'));
+
+    const a = { sessionHash: 'a'.repeat(64) };
+    insertTransactions(db, [{
+      id: 'nova', fitid: 'of:pluggy:1', account: 'principal', postedAt: '2026-01-02', amountCents: -500,
+      description: 'Compra', merchant: 'Compra', category: 'Outros', categorySource: 'rule', source: 'imported',
+    }], a);
+
+    assert.equal(countTransactions(db), 1, 'a linha antiga continua global');
+    assert.equal(countTransactions(db, a), 2, 'a sessao ve a global e a propria');
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
 });
 
 test('orcamento: sessoes diferentes podem definir a mesma categoria e mes', () => {

@@ -1442,6 +1442,21 @@ function ofPost(path: string, body: unknown): Promise<Reply> {
   });
 }
 
+/** Chamada de Open Finance levando o cookie de uma sessao especifica. */
+function ofSessionCall(path: string, init: RequestInit | undefined, session: string): Promise<Reply> {
+  const headers = new Headers(init?.headers);
+  headers.set('cookie', session);
+  return callAt(OF_BASE, path, { ...init, headers });
+}
+
+function ofSessionPost(path: string, body: unknown, session: string): Promise<Reply> {
+  return ofSessionCall(path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  }, session);
+}
+
 test('open finance: connect devolve token do agregador', async () => {
   const before = pluggyConnectCalls;
   const { status, body } = await ofPost('/api/openfinance/connect', {});
@@ -1485,6 +1500,45 @@ test('open finance: sync importa e a segunda sync nao duplica', async () => {
   assert.equal(second.status, 200, JSON.stringify(second.body));
   assert.equal(second.body.inserted, 0);
   assert.equal(second.body.duplicates, 2);
+});
+
+test('open finance: sync fica no escopo da sessao e nao vaza para outra', async () => {
+  const itemA = await ofSessionPost('/api/openfinance/items', { externalId: 'item-iso-a' }, SESSION_A);
+  const itemB = await ofSessionPost('/api/openfinance/items', { externalId: 'item-iso-b' }, SESSION_B);
+  assert.equal(itemA.status, 201, JSON.stringify(itemA.body));
+  assert.equal(itemB.status, 201, JSON.stringify(itemB.body));
+
+  const syncA = await ofSessionPost(`/api/openfinance/items/${itemA.body.id}/sync`, {}, SESSION_A);
+  const syncB = await ofSessionPost(`/api/openfinance/items/${itemB.body.id}/sync`, {}, SESSION_B);
+  assert.equal(syncA.status, 200, JSON.stringify(syncA.body));
+  assert.equal(syncB.status, 200, JSON.stringify(syncB.body));
+  assert.equal(syncA.body.inserted, 2);
+  assert.equal(syncB.body.inserted, 2);
+
+  // as duas sessoes veem os 2 lancamentos globais da sincronizacao anterior
+  // (sem cookie) mais os proprios 2; nunca os da outra sessao.
+  const range = 'from=2026-10-01&to=2026-10-31';
+  const beforeA = await ofSessionCall(`/api/summary?${range}`, undefined, SESSION_A);
+  const beforeB = await ofSessionCall(`/api/summary?${range}`, undefined, SESSION_B);
+  assert.equal(beforeA.body.count, 4);
+  assert.equal(beforeB.body.count, 4);
+
+  const meA = await ofSessionCall('/api/me', undefined, SESSION_A);
+  assert.equal(meA.status, 200);
+  assert.equal(meA.body.transactions.length, 2, '/api/me devolve so o que a sessao sincronizou');
+
+  // apagar os dados da sessao A nao toca nos da B nem nos globais
+  const removed = await ofSessionCall('/api/me', { method: 'DELETE' }, SESSION_A);
+  assert.equal(removed.status, 200);
+  assert.ok(removed.body.removed.transactions >= 2, JSON.stringify(removed.body.removed));
+
+  const afterA = await ofSessionCall(`/api/summary?${range}`, undefined, SESSION_A);
+  const afterB = await ofSessionCall(`/api/summary?${range}`, undefined, SESSION_B);
+  assert.equal(afterA.body.count, 2);
+  assert.equal(afterB.body.count, 4);
+
+  const itemsA = await ofSessionCall('/api/openfinance/items', undefined, SESSION_A);
+  assert.ok(!itemsA.body.items.some((item: any) => item.id === itemB.body.id), 'a conexao da outra sessao nao aparece');
 });
 
 test('open finance: registrar a mesma conexao duas vezes responde 409', async () => {

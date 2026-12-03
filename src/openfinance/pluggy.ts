@@ -80,7 +80,9 @@ export function createPluggyProvider(config: PluggyConfig): OfProvider {
 
   async function json<T>(path: string, init: RequestInit = {}): Promise<T> {
     const response = await call(path, init);
-    if (!response.ok) throw new OfProviderError(`pluggy: ${path} respondeu HTTP ${response.status}`);
+    // A mensagem vai para o cliente: nao repete caminho nem id do item, senao o
+    // id do agregador sairia numa resposta HTTP por esta porta.
+    if (!response.ok) throw new OfProviderError(`pluggy: consulta ao agregador respondeu HTTP ${response.status}`);
     return (await response.json()) as T;
   }
 

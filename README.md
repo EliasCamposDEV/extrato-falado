@@ -107,7 +107,7 @@ O cliente só formata o que a API devolve. Nenhuma soma acontece no navegador.
 | `POST /api/openfinance/connect` | token efêmero para o widget do agregador (Pluggy). Fora da demo, só com credenciais configuradas e no máximo 20 por minuto |
 | `GET/POST /api/openfinance/items` | lista as conexões (sem o id do agregador) ou registra a que o widget devolveu pelo `externalId`; duplicata recebe `409`, limite de 10 por minuto |
 | `POST /api/openfinance/items/:id/sync` | busca as transações do último ano, converte e importa por conta; reimportar não duplica. Limite de 6 por minuto |
-| `DELETE /api/openfinance/items/:id` | revoga a conexão no agregador e localmente; responde `204` |
+| `DELETE /api/openfinance/items/:id` | revoga a conexão no agregador e marca o registro local como revogado (a linha só sai com `DELETE /api/me`, reset ou purga de 30 dias); responde `204` |
 | `POST/DELETE /api/consent` | registra ou retira o consentimento da sessão (`privacy`, `over18`, `shareNotice`, `llm`) |
 | `GET/DELETE /api/me` | dados da sessão em JSON (manuais, orçamentos, recorrências, consentimentos) ou exclusão desses dados |
 | `GET /api/export/pdf` | super extrato com o mesmo recorte da tela (`?month=` ou `?from=&to=`, mais `source`/`account`/`includeInternal`) |

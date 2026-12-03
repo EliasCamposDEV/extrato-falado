@@ -8,6 +8,7 @@ Use antes de mexer em rotas, banco, interface ou textos LGPD. A regra é simples
 - [ ] Se entrou uma tabela nova, ela foi incluída em `sessionData`, `deleteSessionData` e, se for dado de sessão, em `deleteExpiredSessionData` (`src/privacy.ts`)? `of_items` e `consents` já estão nas três e em `clearAllUserData`.
 - [ ] Se for dado de sessão, a consulta filtra por `session_hash`? Rotas novas precisam passar o `scope` de `sessionScope(req, res)`.
 - [ ] Se for global, a documentação diz explicitamente que não é isolado por visitante?
+- [ ] Se um identificador novo sai do servidor para um terceiro (por exemplo o `clientUserId` do agregador de Open Finance), ele está descrito no aviso, no ROPA e no RIPD?
 
 ## 2. Demo pública (`PUBLIC_DEMO=1`)
 
@@ -47,5 +48,6 @@ Use antes de mexer em rotas, banco, interface ou textos LGPD. A regra é simples
 - A importação apaga a amostra (`source='sample'`) após um arquivo reconhecido, mas nunca apaga dado importado por causa de parâmetro inválido.
 - `source=all` é leitura ampla, não modo de exclusão.
 - O `/api/reset` não existe na demo (responde `403`), então a validação do modo só é observável fora dela.
-- O id do agregador (`external_id`) fica no banco mas nunca sai numa resposta: use `toPublicItem`, nunca a linha crua.
+- O id do agregador (`external_id`) fica no banco mas nunca sai numa resposta: use `toPublicItem`, nunca a linha crua, e não monte mensagem de erro com o caminho da requisição ao agregador (`?itemId=`, `/items/<id>`).
+- Revogar uma conexão na tela (`DELETE /api/openfinance/items/:id`) apaga a conexão no agregador e **não** apaga a linha de `of_items`, que fica com `status='revoked'`. Apagar a linha (purga de 30 dias, `DELETE /api/me`, `/api/reset` modo `all`) **não** revoga a conexão no agregador. Nenhum texto pode prometer as duas coisas ao mesmo tempo.
 - No Open Finance, a senha do banco é digitada dentro do widget da Pluggy; nada de formulário próprio para credencial, nem token em `localStorage`, cookie, URL ou log.

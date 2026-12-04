@@ -62,6 +62,19 @@ test('toParsedRows: CREDIT vira valor positivo e DEBIT vira negativo, mesmo com 
   assert.equal(rows[2]!.amountCents, -3000); // DEBIT -> negativo mesmo com amount positivo
 });
 
+test('toParsedRows: CREDIT com amount negativo (compra no cartão) vira negativo', () => {
+  const txs: OfTransaction[] = [
+    { id: '1', date: '2026-10-03', amount: -55.90, type: 'CREDIT', description: 'NETFLIX.COM' },
+    { id: '2', date: '2026-10-04', amount: -21.90, type: 'CREDIT', description: 'SPOTIFY AB' },
+    { id: '3', date: '2026-10-05', amount: -89.90, type: 'CREDIT', description: 'SMART FIT ACADEMIA' },
+  ];
+  const { rows } = toParsedRows(txs);
+  assert.equal(rows.length, 3);
+  assert.equal(rows[0]!.amountCents, -5590);
+  assert.equal(rows[1]!.amountCents, -2190);
+  assert.equal(rows[2]!.amountCents, -8990);
+});
+
 test('toParsedRows: type desconhecido usa sinal do amount (negativo sai negativo, positivo sai positivo)', () => {
   const txs: OfTransaction[] = [
     { id: '1', date: '2026-10-03', amount: -100, type: 'TRANSFER', description: 'Transferencia saida' },

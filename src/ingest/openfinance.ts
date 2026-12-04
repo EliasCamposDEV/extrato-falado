@@ -103,14 +103,13 @@ export function toParsedRows(
         continue;
       }
 
-      // Normaliza tipo: DEBIT => saida, CREDIT => entrada, desconhecido => usa sinal do amount
-      // tipo desconhecido usa o sinal do valor em vez de adivinhar entrada
+      // Normaliza tipo: DEBIT => saida, CREDIT => preserva sinal (entrada positiva, compra negativa), desconhecido => usa sinal do amount
       const kind = (tx.type ?? '').toUpperCase();
       let amountCents: number;
       if (kind === 'DEBIT') {
         amountCents = -Math.round(Math.abs(tx.amount) * 100);
       } else if (kind === 'CREDIT') {
-        amountCents = Math.round(Math.abs(tx.amount) * 100);
+        amountCents = Math.round(tx.amount * 100);
       } else {
         amountCents = Math.round(tx.amount * 100);
       }

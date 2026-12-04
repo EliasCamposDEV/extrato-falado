@@ -296,6 +296,11 @@ function allowedHost(value: string): boolean {
  * dela (dev/testes) o comportamento atual continua intacto.
  */
 const PUBLIC_DEMO = (process.env.PUBLIC_DEMO ?? '').trim() === '1';
+/**
+ * Mostra os conectores de sandbox (Pluggy Bank) no widget. E teste local: em
+ * producao a lista deve ter so banco de verdade, entao o padrao e desligado.
+ */
+const INCLUDE_SANDBOX_CONNECTORS = /^(1|true)$/i.test((process.env.PLUGGY_INCLUDE_SANDBOX ?? '').trim());
 const SESSION_COOKIE = 'extrato_sid';
 // Prefixo __Host- exige Secure e Path=/ e proibe Domain: impede cookie toss.
 const HOST_COOKIE = '__Host-extrato_sid';
@@ -1128,7 +1133,12 @@ export async function handler(req: IncomingMessage, res: ServerResponse): Promis
           throw new HttpError(429, 'muitas conexoes: aguarde um minuto');
         }
         const token = await provider.createConnectToken(sessionHash || 'local');
-        return sendJson(res, 200, { provider: provider.name, token: token.token });
+        return sendJson(res, 200, {
+          provider: provider.name,
+          token: token.token,
+          // widget: so o teste local mostra o conector Pluggy Bank na lista
+          includeSandbox: INCLUDE_SANDBOX_CONNECTORS,
+        });
       }
 
       if (url.pathname === '/api/openfinance/items' && req.method === 'GET') {

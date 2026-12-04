@@ -34,6 +34,7 @@ let pluggyStub: ReturnType<typeof createHttpServer> | null = null;
 let pluggyAuthCalls = 0;
 let pluggyConnectCalls = 0;
 let pluggyDeleteCalls = 0;
+let pluggyTxQueries: string[] = [];
 let llmStub: ReturnType<typeof createHttpServer> | null = null;
 let llmCalls = 0;
 let dataDir = '';
@@ -163,7 +164,15 @@ before(async () => {
         cwd: ROOT,
         // planner fixo: o .env local pode apontar para o modelo, e aí o teste
         // deixaria de ser determinístico (e passaria a depender de rede).
-        env: { ...process.env, PLANNER: 'heuristic', PORT: String(port), EXTRATO_DB: join(dataDir, db), ...extraEnv },
+        env: {
+          ...process.env,
+          PLANNER: 'heuristic',
+          PORT: String(port),
+          EXTRATO_DB: join(dataDir, db),
+          // o .env do repo nao entra: o teste nao pode herdar credenciais reais
+          EXTRATO_ENV_FILE: join(dataDir, 'sem-env'),
+          ...extraEnv,
+        },
         stdio: ['ignore', 'ignore', 'pipe'],
       },
     );
@@ -255,27 +264,44 @@ before(async () => {
       }
       if (url.pathname === '/accounts') {
         return reply(200, {
-          results: [{ id: 'acc-1', name: 'Banco Teste', type: 'BANK', number: '1234', bankName: 'Banco Teste' }],
+          results: [{ id: 'acc-1', name: 'Conta', type: 'BANK', number: '1234' }],
+        });
+      }
+      if (url.pathname.startsWith('/items/') && req.method === 'GET') {
+        // banco fica no conector, nao na conta: o cliente combina os dois no rotulo
+        return reply(200, {
+          id: url.pathname.slice('/items/'.length),
+          status: 'UPDATED',
+          connector: { name: 'Banco Teste' },
         });
       }
       if (url.pathname === '/v2/transactions') {
-        return reply(200, {
-          results: [
-            { id: 'tx-1', date: '2026-10-01T00:00:00.000Z', amount: 1000, type: 'CREDIT', description: 'PIX recebido' },
-            { id: 'tx-2', date: '2026-10-02T00:00:00.000Z', amount: 250.5, type: 'DEBIT', description: 'Mercado' },
-          ],
-          page: 1,
-          totalPages: 1,
-        });
+        pluggyTxQueries.push(url.search);
+        // o /v2 real recusa estes parametros; o stub recusa tambem para o teste
+        // nao passar com um contrato que a API nao aceita
+        for (const rejected of ['pageSize', 'page', 'from', 'to']) {
+          if (url.searchParams.has(rejected)) {
+            return reply(400, { message: `Query parameter '${rejected}' is not accepted by this endpoint` });
+          }
+        }
+        // pagina por cursor: a primeira devolve next, a segunda fecha a lista
+        if (!url.searchParams.get('after')) {
+          return reply(200, {
+            results: [
+              // meio-dia UTC: cai no mesmo dia em Brasilia, o teste nao depende de fuso
+              { id: 'tx-1', date: '2026-10-01T12:00:00.000Z', amount: 1000, type: 'CREDIT', description: 'PIX recebido' },
+              { id: 'tx-2', date: '2026-10-02T12:00:00.000Z', amount: 250.5, type: 'DEBIT', description: 'Mercado' },
+            ],
+            next: 'cursor-2',
+          });
+        }
+        return reply(200, { results: [], next: null });
       }
       if (url.pathname.startsWith('/items/') && req.method === 'DELETE') {
         pluggyDeleteCalls += 1;
         res.writeHead(204);
         res.end();
         return;
-      }
-      if (url.pathname.startsWith('/items/') && req.method === 'GET') {
-        return reply(200, { id: url.pathname.slice('/items/'.length), status: 'UPDATED' });
       }
       reply(404, { message: 'not found' });
     });
@@ -288,6 +314,7 @@ before(async () => {
     PLUGGY_CLIENT_ID: 'id-de-teste',
     PLUGGY_CLIENT_SECRET: 'segredo-de-teste',
     PLUGGY_BASE_URL: `http://127.0.0.1:${pluggyPort}`,
+    PLUGGY_INCLUDE_SANDBOX: '1',
   });
   ofServer.stderr?.on('data', (chunk: Buffer) => {
     serverErrors += chunk.toString();
@@ -1463,6 +1490,7 @@ test('open finance: connect devolve token do agregador', async () => {
   assert.equal(status, 200);
   assert.equal(body.provider, 'pluggy');
   assert.equal(body.token, 'stub-token');
+  assert.equal(body.includeSandbox, true, 'o servidor libera o conector de teste');
   assert.equal(body.externalId, undefined);
   assert.equal(JSON.stringify(body).includes('item-1'), false, 'o token nao carrega id de conexao');
   // o stub so responde /connect_token com x-api-key: a chamada chegou mesmo
@@ -1489,12 +1517,21 @@ test('open finance: sync importa e a segunda sync nao duplica', async () => {
   const items = await ofCall('/api/openfinance/items');
   const id = items.body.items[0].id;
 
+  const queriesBefore = pluggyTxQueries.length;
   const first = await ofPost(`/api/openfinance/items/${id}/sync`, {});
   assert.equal(first.status, 200, JSON.stringify(first.body));
   assert.equal(first.body.inserted, 2);
   assert.equal(first.body.duplicates, 0);
   assert.equal(first.body.skipped, 0);
   assert.equal(first.body.accounts[0].account, 'Banco Teste conta ****1234');
+
+  // o cliente fala o dialeto do /v2 real: dateFrom/dateTo e cursor em after
+  const txQueries = pluggyTxQueries.slice(queriesBefore).map((q) => new URLSearchParams(q));
+  assert.equal(txQueries.length, 2, 'o sync precisa seguir o cursor ate next null');
+  assert.match(txQueries[0]!.get('dateFrom') ?? '', /^\d{4}-\d{2}-\d{2}$/);
+  assert.match(txQueries[0]!.get('dateTo') ?? '', /^\d{4}-\d{2}-\d{2}$/);
+  assert.equal(txQueries[0]!.get('after'), null);
+  assert.equal(txQueries[1]!.get('after'), 'cursor-2');
 
   const second = await ofPost(`/api/openfinance/items/${id}/sync`, {});
   assert.equal(second.status, 200, JSON.stringify(second.body));

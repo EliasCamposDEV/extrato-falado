@@ -29,9 +29,31 @@ interface PluggyPage<T> {
   totalPages?: number;
 }
 
+/** /v2/transactions pagina por cursor: `next` volta como `after` na proxima. */
+interface PluggyCursorPage<T> {
+  results?: T[];
+  next?: string | null;
+}
+
 export function createPluggyProvider(config: PluggyConfig): OfProvider {
   let apiKey: string | null = null;
   let apiKeyExpires = 0;
+  // nome do banco fica no conector do item, nao na conta; o cache evita repetir
+  const connectorNames = new Map<string, string>();
+
+  async function connectorName(itemId: string): Promise<string | null> {
+    const cached = connectorNames.get(itemId);
+    if (cached) return cached;
+    try {
+      const item = await json<{ connector?: { name?: string } }>(`/items/${encodeURIComponent(itemId)}`);
+      const name = item.connector?.name?.trim();
+      if (name) connectorNames.set(itemId, name);
+      return name || null;
+    } catch {
+      // rotulo e conveniencia: banco lento ou erro aqui nao derruba a sincronizacao
+      return null;
+    }
+  }
 
   async function safeFetch(url: string, init: RequestInit): Promise<Response> {
     try {
@@ -102,7 +124,12 @@ export function createPluggyProvider(config: PluggyConfig): OfProvider {
       const body = await json<PluggyPage<OfAccount>>(
         `/accounts?itemId=${encodeURIComponent(externalItemId)}`,
       );
-      return Array.isArray(body.results) ? body.results : [];
+      const accounts = Array.isArray(body.results) ? body.results : [];
+      const bankName = await connectorName(externalItemId);
+      // banco, tipo e ultimos digitos: sem o conector o rotulo perdia o banco
+      return bankName
+        ? accounts.map((account) => ({ ...account, bankName: account.bankName ?? bankName }))
+        : accounts;
     },
 
     async listTransactions(externalItemId, accountId, range = {}) {
@@ -110,28 +137,30 @@ export function createPluggyProvider(config: PluggyConfig): OfProvider {
       // deixar claro de quem e a conta quando a interface tiver outro provedor
       void externalItemId;
       const collected: OfTransaction[] = [];
-      let page = 1;
+      let after: string | null = null;
       for (let i = 0; i < MAX_PAGES; i++) {
-        const query = new URLSearchParams({
-          accountId,
-          pageSize: '500',
-          page: String(page),
-        });
-        if (range.from) query.set('from', range.from);
-        if (range.to) query.set('to', range.to);
-        const body = await json<PluggyPage<OfTransaction>>(`/v2/transactions?${query.toString()}`);
+        // /v2 nao aceita page, pageSize, from nem to: filtra por dateFrom/dateTo
+        // e pagina por cursor (o valor de next volta no parametro after)
+        const query = new URLSearchParams({ accountId });
+        if (range.from) query.set('dateFrom', range.from);
+        if (range.to) query.set('dateTo', range.to);
+        if (after) query.set('after', after);
+        const body = await json<PluggyCursorPage<OfTransaction>>(`/v2/transactions?${query.toString()}`);
         const results = Array.isArray(body.results) ? body.results : [];
         collected.push(...results);
-        const totalPages = Number(body.totalPages ?? 1);
-        if (results.length === 0 || page >= totalPages) return collected;
-        page += 1;
+        after = body.next ?? null;
+        if (!after || results.length === 0) return collected;
       }
       // teto de paginas: melhor falhar com mensagem do que varrer sem fim
       throw new OfProviderError('pluggy: paginacao de transacoes passou do teto de 20 paginas');
     },
 
     async itemStatus(externalItemId: string) {
-      const body = await json<{ status?: string }>(`/items/${encodeURIComponent(externalItemId)}`);
+      const body = await json<{ status?: string; connector?: { name?: string } }>(
+        `/items/${encodeURIComponent(externalItemId)}`,
+      );
+      const connector = body.connector?.name?.trim();
+      if (connector) connectorNames.set(externalItemId, connector);
       const status = (body.status ?? '').toUpperCase();
       if (status === 'UPDATED' || status === 'OUTDATED') return 'ready';
       if (status === 'LOGIN_ERROR') return 'error';

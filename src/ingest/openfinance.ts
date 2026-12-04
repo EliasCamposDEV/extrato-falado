@@ -50,6 +50,30 @@ export function accountLabel(account: OfAccount): string {
 }
 
 /**
+ * A Pluggy manda a data em UTC e o extrato e local: um lancamento as 22h de
+ * Brasilia chega com data do dia seguinte. Converte antes de cortar o dia.
+ */
+const brtDate = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/Sao_Paulo',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+function postedDate(value: string): string {
+  if (!value.includes('T')) return parseDateToISO(value);
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return parseDateToISO(value);
+  const parts = brtDate.formatToParts(parsed);
+  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? '';
+  const year = get('year');
+  const month = get('month');
+  const day = get('day');
+  if (!year || !month || !day) return parseDateToISO(value);
+  return `${year}-${month}-${day}`;
+}
+
+/**
  * Converte transacoes do agregador para o formato interno.
  * Uma transacao estranha nao pode derrubar a sincronizacao inteira,
  * mas o numero de descartes precisa chegar ao caller.
@@ -97,8 +121,8 @@ export function toParsedRows(
         continue;
       }
 
-      // parseDateToISO ja corta os 10 primeiros caracteres, entao ISO com hora funciona
-      const postedAt = parseDateToISO(tx.date);
+      // ISO em UTC: postedDate converte para o dia em Brasilia antes de cortar
+      const postedAt = postedDate(tx.date);
 
       // Fallback de descricao: primeira nao vazia entre description, descriptionRaw, merchant.name, category
       let description = tx.description?.trim() ?? '';

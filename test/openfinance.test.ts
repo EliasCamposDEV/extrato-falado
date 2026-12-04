@@ -77,14 +77,20 @@ test('toParsedRows: type desconhecido usa sinal do amount (negativo sai negativo
   assert.equal(rows[3]!.amountCents, 7500);   // amount positivo -> entrada
 });
 
-test('toParsedRows: date com hora vira ISO date', () => {
+test('toParsedRows: data em UTC vira o dia de Brasilia, nao o dia UTC', () => {
   const txs: OfTransaction[] = [
-    { id: '1', date: '2026-10-03T00:00:00.000Z', amount: 100, type: 'CREDIT', description: 'Teste' },
-    { id: '2', date: '2026-11-15T23:59:59', amount: 50, type: 'DEBIT', description: 'Teste2' },
+    // 22h de Brasilia do dia 30/11, mas ja 01h UTC do dia 01/12
+    { id: '1', date: '2026-12-01T01:00:00.000Z', amount: 100, type: 'CREDIT', description: 'Teste' },
+    // 00h de Brasilia do dia 01/12
+    { id: '2', date: '2026-12-01T03:00:00.000Z', amount: 50, type: 'DEBIT', description: 'Teste2' },
+    { id: '3', date: '2026-11-15T12:00:00.000Z', amount: 25, type: 'CREDIT', description: 'Teste3' },
+    { id: '4', date: '2026-10-03', amount: 10, type: 'CREDIT', description: 'Teste4' },
   ];
   const { rows } = toParsedRows(txs);
-  assert.equal(rows[0]!.postedAt, '2026-10-03');
-  assert.equal(rows[1]!.postedAt, '2026-11-15');
+  assert.equal(rows[0]!.postedAt, '2026-11-30');
+  assert.equal(rows[1]!.postedAt, '2026-12-01');
+  assert.equal(rows[2]!.postedAt, '2026-11-15');
+  assert.equal(rows[3]!.postedAt, '2026-10-03', 'data sem hora nao passa por fuso');
 });
 
 test('toParsedRows: fitid é of:pluggy:<id> e estável entre duas chamadas', () => {

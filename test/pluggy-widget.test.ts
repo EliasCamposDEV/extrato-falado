@@ -33,6 +33,7 @@ class FakeScript {
 
 interface CapturedOptions {
   connectToken: string;
+  includeSandbox?: boolean;
   onSuccess?: (data: { item: { id: string } }) => void;
   onError?: (error: { message?: string }) => void;
   onClose?: () => void;
@@ -118,4 +119,20 @@ test('widget: duas aberturas simultaneas carregam o script uma vez e mapeiam cal
   widgets[0]!.onError?.({});
   widgets[0]!.onClose?.();
   assert.deepEqual(seen, ['item:item-1', 'error:o banco não concluiu a conexão', 'close']);
+});
+
+test('widget: includeSandbox so vai ao widget quando o servidor libera', async () => {
+  // o widget ja esta instalado do teste anterior, entao nao ha script novo aqui
+  const semSandbox = openConnectWidget({ provider: 'pluggy', token: 'tok-a' }, handlers());
+  const comSandbox = openConnectWidget(
+    { provider: 'pluggy', token: 'tok-b', includeSandbox: true },
+    handlers(),
+  );
+  await Promise.all([semSandbox, comSandbox]);
+
+  const widgetSem = widgets.find((item) => item.connectToken === 'tok-a');
+  const widgetCom = widgets.find((item) => item.connectToken === 'tok-b');
+  assert.ok(widgetSem && widgetCom);
+  assert.equal(widgetSem.includeSandbox, undefined, 'sem liberacao, a opcao nem e enviada');
+  assert.equal(widgetCom.includeSandbox, true);
 });

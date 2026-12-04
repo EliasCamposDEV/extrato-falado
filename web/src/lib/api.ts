@@ -379,7 +379,7 @@ export function deleteRecurringTemplate(id: string): Promise<void> {
  * Token efemero para abrir o widget do agregador. As credenciais da aplicacao
  * ficam no servidor; o token so autoriza a criacao de uma conexao.
  */
-export function createOpenFinanceConnect(): Promise<{ provider: string; token: string }> {
+export function createOpenFinanceConnect(): Promise<{ provider: string; token: string; includeSandbox?: boolean }> {
   return request('/api/openfinance/connect', { method: 'POST' });
 }
 

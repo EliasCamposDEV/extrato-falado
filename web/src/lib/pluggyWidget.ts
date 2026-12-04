@@ -19,6 +19,8 @@ export interface ConnectWidgetHandlers {
 
 interface PluggyWidgetOptions {
   connectToken: string;
+  /** Mostra o Pluggy Bank de teste na lista; so quando o servidor libera. */
+  includeSandbox?: boolean;
   onSuccess?: (data: { item: { id: string } }) => void;
   onError?: (error: { message?: string }) => void;
   onClose?: () => void;
@@ -63,7 +65,7 @@ function loadPluggy(): Promise<void> {
  * entregue; fechar o widget e responsabilidade dele.
  */
 export async function openConnectWidget(
-  connect: { provider: string; token: string },
+  connect: { provider: string; token: string; includeSandbox?: boolean },
   handlers: ConnectWidgetHandlers,
 ): Promise<void> {
   if (connect.provider !== 'pluggy') {
@@ -74,6 +76,7 @@ export async function openConnectWidget(
   if (!Widget) throw new Error('widget do banco indisponível');
   new Widget({
     connectToken: connect.token,
+    ...(connect.includeSandbox ? { includeSandbox: true } : {}),
     onSuccess: ({ item }) => handlers.onItem(item.id),
     onError: ({ message }) => handlers.onError(message || 'o banco não concluiu a conexão'),
     onClose: handlers.onClose,

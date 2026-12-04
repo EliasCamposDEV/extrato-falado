@@ -342,6 +342,30 @@ export default function App() {
     void bootstrap();
   }, [bootstrap]);
 
+  // o cabeçalho pode quebrar em duas linhas no mobile: a altura real alimenta os offsets sticky/scroll
+  useEffect(() => {
+    const cover = document.querySelector('.cover');
+    if (!cover || typeof ResizeObserver === 'undefined') return;
+    const syncHeaderHeight = () => {
+      const height = Math.round(cover.getBoundingClientRect().height);
+      const mobile = window.matchMedia('(max-width: 1100px)').matches;
+      if (mobile) {
+        document.documentElement.style.setProperty('--header-h', `${height}px`);
+      } else {
+        document.documentElement.style.removeProperty('--header-h');
+      }
+    };
+    syncHeaderHeight();
+    const observer = new ResizeObserver(syncHeaderHeight);
+    observer.observe(cover);
+    const onResize = () => syncHeaderHeight();
+    window.addEventListener('resize', onResize);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', onResize);
+    };
+  }, []);
+
   // limites de corpo informados pelo health do servidor
   useEffect(() => {
     let alive = true;
@@ -731,29 +755,31 @@ export default function App() {
 
           <section id="consulta" className="consultation" aria-label="Consulta sobre o extrato">
             <div className="source-control">
-              <label htmlFor="source-select">Fonte dos dados</label>
-              <select id="source-select" value={source} onChange={(e) => { const next = e.target.value as Source; setSource(next); void reloadWith({ source: next }); }}>
-                <option value="all">Tudo</option>
-                <option value="sample">Amostra</option>
-                <option value="imported">Meu extrato</option>
-                <option value="manual">Somente manuais</option>
-              </select>
+              <div className="field">
+                <label htmlFor="source-select">Fonte dos dados</label>
+                <select id="source-select" value={source} onChange={(e) => { const next = e.target.value as Source; setSource(next); void reloadWith({ source: next }); }}>
+                  <option value="all">Tudo</option>
+                  <option value="sample">Amostra</option>
+                  <option value="imported">Meu extrato</option>
+                  <option value="manual">Somente manuais</option>
+                </select>
+              </div>
               {source === 'manual' ? (
                 <p className="demo-note" role="note">Nesta fonte aparecem apenas os lançamentos que você registrou.</p>
               ) : null}
               {source !== 'manual' ? (
-                <label htmlFor="account-select">Conta</label>
-              ) : null}
-              {source !== 'manual' ? (
-                <select id="account-select" value={account} onChange={(e) => { const next = e.target.value; setAccount(next); void reloadWith({ account: next }); }}>
-                  <option value="">Todas</option>
-                  {(summary?.accounts ?? []).map((a) => (
-                    <option key={a} value={a}>{a}</option>
-                  ))}
-                </select>
+                <div className="field">
+                  <label htmlFor="account-select">Conta</label>
+                  <select id="account-select" value={account} onChange={(e) => { const next = e.target.value; setAccount(next); void reloadWith({ account: next }); }}>
+                    <option value="">Todas</option>
+                    {(summary?.accounts ?? []).map((a) => (
+                      <option key={a} value={a}>{a}</option>
+                    ))}
+                  </select>
+                </div>
               ) : null}
               {!readOnly && source !== 'manual' ? (
-                <>
+                <div className="field">
                   <label htmlFor="import-account" title="Vale para o próximo arquivo importado; vazio = detectar pelo arquivo">
                     Conta do arquivo
                   </label>
@@ -770,6 +796,10 @@ export default function App() {
                       <option key={a} value={a} />
                     ))}
                   </datalist>
+                </div>
+              ) : null}
+              {!readOnly && source !== 'manual' ? (
+                <div className="field">
                   <label htmlFor="import-invoice" title="Mês da fatura do próximo arquivo; vazio = detectar pelo vencimento">
                     Fatura
                   </label>
@@ -779,30 +809,34 @@ export default function App() {
                     value={importInvoice}
                     onChange={(e) => setImportInvoice(e.target.value)}
                   />
-                </>
+                </div>
               ) : null}
               {source !== 'manual' ? (
                 <>
-                  <label htmlFor="from-input">De</label>
-                  <input
-                    id="from-input"
-                    type="date"
-                    value={draftFrom}
-                    onChange={(e) => {
-                      setDraftFrom(e.target.value);
-                      applyRange(e.target.value, draftTo);
-                    }}
-                  />
-                  <label htmlFor="to-input">Até</label>
-                  <input
-                    id="to-input"
-                    type="date"
-                    value={draftTo}
-                    onChange={(e) => {
-                      setDraftTo(e.target.value);
-                      applyRange(draftFrom, e.target.value);
-                    }}
-                  />
+                  <div className="field">
+                    <label htmlFor="from-input">De</label>
+                    <input
+                      id="from-input"
+                      type="date"
+                      value={draftFrom}
+                      onChange={(e) => {
+                        setDraftFrom(e.target.value);
+                        applyRange(e.target.value, draftTo);
+                      }}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="to-input">Até</label>
+                    <input
+                      id="to-input"
+                      type="date"
+                      value={draftTo}
+                      onChange={(e) => {
+                        setDraftTo(e.target.value);
+                        applyRange(draftFrom, e.target.value);
+                      }}
+                    />
+                  </div>
                 </>
               ) : null}
               {source !== 'manual' && range ? (

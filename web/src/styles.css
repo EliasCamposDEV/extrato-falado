@@ -150,6 +150,7 @@ code {
   color: inherit;
   text-decoration: none;
   min-width: 0;
+  flex: 0 0 auto;
 }
 
 .brand-name {
@@ -167,6 +168,7 @@ code {
   text-transform: uppercase;
   opacity: 0.7;
   white-space: nowrap;
+  flex: none;
 }
 
 .cover-nav {
@@ -344,6 +346,12 @@ code {
   color: var(--stamp);
 }
 .source-control label { color: var(--sage-deep); }
+.source-control .field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
 .source-control select {
   border: 1px solid var(--rule);
   background: var(--page);
@@ -1880,6 +1888,46 @@ code {
 /* ---------- responsivo ---------- */
 
 @media (max-width: 1100px) {
+  .cover {
+    height: auto;
+  }
+
+  .cover-row {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    padding-top: 10px;
+  }
+
+  .brand {
+    flex: 0 0 auto;
+  }
+
+  .brand-meta {
+    display: none;
+  }
+
+  .cover-nav {
+    order: 2;
+    width: 100%;
+    flex-wrap: wrap;
+    gap: 8px 14px;
+    padding-bottom: 9px;
+    font-size: 11.5px;
+  }
+
+  .cover-nav a {
+    white-space: nowrap;
+  }
+
+  .cover-nav .import {
+    margin-left: auto;
+    max-width: 100%;
+    min-height: 32px;
+    padding: 6px 9px;
+    font-size: 8px;
+    letter-spacing: 0.1em;
+  }
+
   :root {
     --proof-gap: 32px;
   }
@@ -2032,7 +2080,9 @@ code {
   select#source-select,
   select#account-select,
   input#from-input,
-  input#to-input {
+  input#to-input,
+  input#import-account,
+  input#import-invoice {
     min-height: 32px;
     padding-block: 6px;
   }
@@ -2254,10 +2304,41 @@ code {
     font-size: 11px;
   }
 
-  .expenses-head,
-  .expense {
-    grid-template-columns: 40px minmax(0, 1fr) 62px 68px;
+  .expenses-head {
+    grid-template-columns: 34px minmax(0, 1fr) auto;
     gap: 6px;
+  }
+
+  /* categoria vai pra uma linha de segundo nível, pra não espremer data, histórico e valor */
+  .expenses-head span:nth-child(3) {
+    display: none;
+  }
+
+  .expense {
+    grid-template-columns: 34px minmax(0, 1fr) auto;
+    grid-template-areas:
+      "date label value"
+      "date cat cat";
+    gap: 4px 8px;
+    align-items: start;
+  }
+
+  .expense > .code {
+    grid-area: date;
+  }
+
+  .expense-label {
+    grid-area: label;
+  }
+
+  .expense-category {
+    grid-area: cat;
+    text-align: left;
+  }
+
+  .expense-value {
+    grid-area: value;
+    text-align: right;
   }
 
   .expense-category .category-edit span.code {
@@ -2276,6 +2357,8 @@ code {
   }
 
   .row-menu {
+    left: auto;
+    right: 0;
     max-width: calc(100vw - 24px);
   }
 

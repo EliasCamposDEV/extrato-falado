@@ -28,7 +28,7 @@
     "tesseract.js": "^7.0.0"
   },
   "devDependencies": {
-    "@types/node": "^22.10.0",
+    "@types/node": "^26.6.11",
     "@types/pdfkit": "^0.17.7",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.0.0",

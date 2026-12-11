@@ -4,6 +4,11 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # vite 8 nao fecha com @vitejs/plugin-react@4.7.0 (peer ate vite 7).
+      # Reabrir o major quando o plugin-react acompanhar.
+      - dependency-name: "vite"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

@@ -4,6 +4,13 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # TypeScript 7 e o compilador nativo: depende de binario por plataforma
+      # (@typescript/typescript-linux-x64). O lock gerado no Windows so cobre o
+      # win32 e o npm ci no Linux nao instala o linux-x64, entao o tsc quebra na CI.
+      # Reabrir quando o empacotamento estabilizar ou o CI migrar para npm install.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

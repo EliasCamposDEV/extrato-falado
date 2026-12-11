@@ -16,6 +16,23 @@ Convenções deste repositório para qualquer agente ou pessoa que mexa no códi
 - `git diff --check` sem saída, para não levar espaço sobrando.
 - Verificar o que entrou com `git status` e `git diff --stat`; nunca commitar arquivo alheio ao assunto.
 
+## Branch e PR
+
+- Mudança pesada (feature, refactor, mudança de comportamento, bump de dependência major, mudança que toca vários arquivos) vai em branch própria, nunca direto na `main`.
+- Mudança leve (typo, ajuste de uma linha em doc ou comentário) pode ir direto na `main`.
+- Nome da branch: `tipo/descricao-curta`, com tipo em `feat`, `fix`, `docs`, `ci`, `chore` ou `refactor`. Exemplo: `feat/filtro-por-mes`.
+- Fluxo:
+
+  ```
+  git switch -c feat/minha-mudanca
+  # trabalho...
+  git push -u origin feat/minha-mudanca
+  gh pr create --fill
+  gh pr merge --merge --delete-branch
+  ```
+
+- Merge só com o CI verde (`npm ci`, `npm run typecheck`, `npm run build`, `npm test`, `npm run eval`). Apagar a branch depois do merge.
+
 ## Push
 
 - Só com pedido explícito do dono do repositório. Commits locais ficam locais até lá.

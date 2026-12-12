@@ -58,7 +58,7 @@ import {
   transactions,
   type Period,
 } from './stats.ts';
-import { buildProofPdf, buildStatementPdf, type AskPayload } from './export-pdf.ts';
+import { buildProofPdf, buildStatementCsv, buildStatementOfx, buildStatementPdf, type AskPayload, type StatementQueryOptions } from './export-pdf.ts';
 import {
   createManualEntry,
   getManualEntry,
@@ -449,6 +449,23 @@ function periodFromQuery(url: URL): Period {
   const end = to ? parseDateToISO(to) : '9999-12-31';
   if (start > end) throw new Error('periodo invertido: "de" precisa vir antes de "ate"');
   return { from: start, to: end };
+}
+
+function statementExportOptions(url: URL, scope: Scope): StatementQueryOptions {
+  const source = url.searchParams.get('source') ?? undefined;
+  const account = url.searchParams.get('account') ?? undefined;
+  // so aplica periodo quando a tela mandou um recorte: sem isso, cobre tudo
+  const hasPeriod = Boolean(url.searchParams.get('from') || url.searchParams.get('to') || url.searchParams.get('month'));
+  const period = hasPeriod ? periodFromQuery(url) : null;
+  return {
+    source: source && source !== 'all' ? source : undefined,
+    account,
+    includeInternal: url.searchParams.get('includeInternal') === '1',
+    includeManual: url.searchParams.get('includeManual') === '1',
+    scope,
+    from: period?.from,
+    to: period?.to,
+  };
 }
 
 /** Painéis de comparação/orçamento precisam de início e fim explícitos. */
@@ -1087,22 +1104,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse): Promis
     }
 
     if (url.pathname === '/api/export/pdf' && req.method === 'GET') {
-      const source = url.searchParams.get('source') ?? undefined;
-      const account = url.searchParams.get('account') ?? undefined;
-      const includeInternal = url.searchParams.get('includeInternal') === '1';
-      const includeManual = url.searchParams.get('includeManual') === '1';
-      // só aplica período quando a tela mandou um recorte: sem isso, o PDF continua cobrindo tudo
-      const hasPeriod = Boolean(url.searchParams.get('from') || url.searchParams.get('to') || url.searchParams.get('month'));
-      const period = hasPeriod ? periodFromQuery(url) : null;
-      const buffer = await buildStatementPdf(db, {
-        source: source && source !== 'all' ? source : undefined,
-        account,
-        includeInternal,
-        includeManual,
-        scope,
-        from: period?.from,
-        to: period?.to,
-      });
+      const buffer = await buildStatementPdf(db, statementExportOptions(url, scope));
       res.writeHead(200, {
         'content-type': 'application/pdf',
         'content-length': buffer.length,
@@ -1110,6 +1112,30 @@ export async function handler(req: IncomingMessage, res: ServerResponse): Promis
         'cache-control': 'no-store',
       });
       res.end(buffer);
+      return;
+    }
+
+    if (url.pathname === '/api/export/csv' && req.method === 'GET') {
+      const csv = Buffer.from(buildStatementCsv(db, statementExportOptions(url, scope)), 'utf8');
+      res.writeHead(200, {
+        'content-type': 'text/csv; charset=utf-8',
+        'content-length': csv.length,
+        'content-disposition': 'attachment; filename="lancamentos.csv"',
+        'cache-control': 'no-store',
+      });
+      res.end(csv);
+      return;
+    }
+
+    if (url.pathname === '/api/export/ofx' && req.method === 'GET') {
+      const ofx = Buffer.from(buildStatementOfx(db, statementExportOptions(url, scope)), 'utf8');
+      res.writeHead(200, {
+        'content-type': 'application/x-ofx',
+        'content-length': ofx.length,
+        'content-disposition': 'attachment; filename="lancamentos.ofx"',
+        'cache-control': 'no-store',
+      });
+      res.end(ofx);
       return;
     }
 

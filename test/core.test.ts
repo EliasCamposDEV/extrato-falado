@@ -33,6 +33,8 @@ import { invoices, summary, transactions as listStatement } from '../src/stats.t
 import { redactDescription, deleteExpiredSessionData, ensurePrivacyTables } from '../src/privacy.ts';
 import { createItem, ensureOpenFinanceTables, listItems } from '../src/openfinance/store.ts';
 import { createManualEntry, createRecurringTemplate, listManualEntries, listManualWithVirtual, manualSummary, manualTotalsAndCategories } from '../src/manual.ts';
+import { filterTransactions } from '../web/src/lib/filters.ts';
+import type { Transaction } from '../web/src/types.ts';
 
 const TODAY = '2026-11-14';
 
@@ -1365,4 +1367,21 @@ test('ocrImages devolve o texto do worker e conta as imagens que ficaram de fora
   assert.equal(result.skipped, 1);
   assert.equal(calls, 4);
   assert.equal(result.text, 'pagina 1\npagina 2\npagina 3\npagina 4');
+});
+
+test('filterTransactions filtra merchant/descricao, categoria e faixa em centavos', () => {
+  const items: Transaction[] = [
+    { id: '1', postedAt: '2026-08-03', merchant: 'IFOOD', description: 'IFOOD *PIZZARIA', category: 'Alimentação', amountCents: -1234 },
+    { id: '2', postedAt: '2026-08-01', merchant: 'ACME', description: 'PIX RECEBIDO SALARIO', category: 'Receita', amountCents: 420000 },
+    { id: '3', postedAt: '2026-08-05', merchant: 'DROGA RAIA', description: 'DROGARIA', category: 'Saúde', amountCents: -5500 },
+  ];
+
+  assert.deepEqual(filterTransactions(items, {}).map((i) => i.id), ['1', '2', '3']);
+  assert.deepEqual(filterTransactions(items, { text: 'pizza' }).map((i) => i.id), ['1']);
+  assert.deepEqual(filterTransactions(items, { text: 'ifood' }).map((i) => i.id), ['1']);
+  assert.deepEqual(filterTransactions(items, { text: 'SALARIO' }).map((i) => i.id), ['2']);
+  assert.deepEqual(filterTransactions(items, { category: 'Saúde' }).map((i) => i.id), ['3']);
+  assert.deepEqual(filterTransactions(items, { minCents: -6000, maxCents: -1000 }).map((i) => i.id), ['1', '3']);
+  assert.deepEqual(filterTransactions(items, { minCents: -6000, maxCents: -5000 }).map((i) => i.id), ['3']);
+  assert.deepEqual(filterTransactions(items, { text: 'ifood', category: 'Saúde' }), []);
 });

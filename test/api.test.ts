@@ -521,6 +521,38 @@ test('api: super extrato respeita o recorte de período e a fonte da tela', asyn
   assert.equal(inverted.status, 400);
 });
 
+test('api: super extrato exporta CSV e OFX com o mesmo recorte da tela', async () => {
+  const range = 'source=sample&from=2026-08-01&to=2026-08-10';
+
+  const csvReply = await call('/api/export/csv?' + range);
+  assert.equal(csvReply.status, 200, JSON.stringify(csvReply.body));
+  assert.equal(csvReply.headers.get('content-type'), 'text/csv; charset=utf-8');
+  assert.equal(csvReply.headers.get('content-disposition'), 'attachment; filename="lancamentos.csv"');
+  assert.equal(csvReply.headers.get('cache-control'), 'no-store');
+  const csv = String(csvReply.body);
+  assert.ok(csv.startsWith('Data;Conta;Descricao;Categoria;Valor'), csv.slice(0, 120));
+  assert.ok(csv.includes('SUPERMERCADO PAO DE ACUCAR'), csv);
+  assert.ok(csv.includes('-287,43'), csv);
+  assert.ok(csv.includes('2026-08-02;principal;SUPERMERCADO PAO DE ACUCAR;'), csv);
+  assert.doesNotMatch(csv, /SUPERMERCADO CARREFOUR/);
+  assert.doesNotMatch(csv, /2026-08-11/);
+
+  const ofxReply = await call('/api/export/ofx?' + range);
+  assert.equal(ofxReply.status, 200, JSON.stringify(ofxReply.body));
+  assert.equal(ofxReply.headers.get('content-type'), 'application/x-ofx');
+  assert.equal(ofxReply.headers.get('content-disposition'), 'attachment; filename="lancamentos.ofx"');
+  assert.equal(ofxReply.headers.get('cache-control'), 'no-store');
+  const ofx = String(ofxReply.body);
+  assert.match(ofx, /OFXHEADER:100/);
+  assert.match(ofx, /<STMTTRN>/);
+  assert.match(ofx, /<TRNTYPE>DEBIT<\/TRNTYPE>/);
+  assert.match(ofx, /<DTPOSTED>20260802<\/DTPOSTED>/);
+  assert.match(ofx, /<TRNAMT>-287\.43<\/TRNAMT>/);
+  assert.match(ofx, /<NAME>Supermercado Pao De Acucar<\/NAME>/);
+  assert.doesNotMatch(ofx, /SUPERMERCADO CARREFOUR/);
+  assert.doesNotMatch(ofx, /<DTPOSTED>20260811<\/DTPOSTED>/);
+});
+
 test('api: cabeçalhos de segurança acompanham toda resposta', async () => {
   const response = await fetch(`${BASE}/api/health`);
   assert.equal(response.headers.get('x-content-type-options'), 'nosniff');

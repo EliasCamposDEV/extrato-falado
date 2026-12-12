@@ -33,6 +33,7 @@ import { anomalies, invoices, isAnomaly, median, projectedOut, summary, transact
 import { redactDescription, deleteExpiredSessionData, ensurePrivacyTables } from '../src/privacy.ts';
 import { createItem, ensureOpenFinanceTables, listItems } from '../src/openfinance/store.ts';
 import { createManualEntry, createRecurringTemplate, listManualEntries, listManualWithVirtual, manualSummary, manualTotalsAndCategories } from '../src/manual.ts';
+import { createSavedQuestion, deleteSavedQuestion, findSavedQuestion, listSavedQuestions, MAX_SAVED_QUESTION_LENGTH, SavedQuestionError, SAVED_QUESTIONS_LIMIT } from '../src/saved-questions.ts';
 import { filterTransactions } from '../web/src/lib/filters.ts';
 import type { Transaction } from '../web/src/types.ts';
 
@@ -1615,4 +1616,107 @@ test('whatIf: arredondamento de savingCents e cutPct=100', () => {
   assert.equal(full.savingCents, 103);
   assert.equal(full.projectedOutCents, 0); // corte total zera o gasto da categoria
   assert.equal(full.categorySharePct, 100);
+});
+
+// ---- Perguntas salvas ----
+
+test('perguntas salvas: validacao de question (trim, 1..500)', () => {
+  const db = openDb(':memory:');
+  assert.throws(() => createSavedQuestion(db, ''), SavedQuestionError);
+  assert.throws(() => createSavedQuestion(db, '   '), SavedQuestionError);
+  assert.throws(() => createSavedQuestion(db, 'x'.repeat(MAX_SAVED_QUESTION_LENGTH + 1)), SavedQuestionError);
+  assert.throws(() => createSavedQuestion(db, null as unknown as string), SavedQuestionError);
+  assert.throws(() => createSavedQuestion(db, 42 as unknown as string), SavedQuestionError);
+  // trim antes de medir e gravar
+  const created = createSavedQuestion(db, `  ${'y'.repeat(MAX_SAVED_QUESTION_LENGTH)}  `);
+  assert.equal(created.question, 'y'.repeat(MAX_SAVED_QUESTION_LENGTH));
+  assert.equal(created.question.length, MAX_SAVED_QUESTION_LENGTH);
+  assert.equal(listSavedQuestions(db).length, 1);
+});
+
+test('perguntas salvas: create/list/delete + dedupe + mais recentes primeiro + limite', () => {
+  const db = openDb(':memory:');
+  const a = createSavedQuestion(db, 'Quanto gastei em outubro?');
+  assert.ok(a.id.startsWith('saved-'));
+  assert.ok(a.createdAt);
+  assert.deepEqual(listSavedQuestions(db).map((q) => q.question), ['Quanto gastei em outubro?']);
+
+  // pergunta salva expoe id, question e createdAt
+  const listed = listSavedQuestions(db)[0]!;
+  assert.deepEqual(Object.keys(listed).sort(), ['createdAt', 'id', 'question']);
+
+  // duplicata exata (com trim) no mesmo escopo devolve a existente
+  const duplicate = createSavedQuestion(db, '  Quanto gastei em outubro?  ');
+  assert.equal(duplicate.id, a.id);
+  assert.equal(listSavedQuestions(db).length, 1);
+
+  // duplicata nao e a mesma pergunta com case ou conteudo diferente
+  createSavedQuestion(db, 'quanto gastei em outubro?');
+  assert.equal(listSavedQuestions(db).length, 2);
+
+  // ordenacao: mais recentes primeiro
+  const ordered = createSavedQuestion(db, 'Pergunta recente');
+  const names = listSavedQuestions(db).map((q) => q.question);
+  assert.equal(names[0], 'Pergunta recente');
+  assert.ok(names.includes(ordered.question));
+
+  // remocao
+  assert.equal(deleteSavedQuestion(db, 'nao-existe'), false);
+  assert.equal(deleteSavedQuestion(db, a.id), true);
+  assert.ok(!listSavedQuestions(db).some((q) => q.id === a.id));
+  assert.equal(deleteSavedQuestion(db, a.id), false);
+});
+
+test('perguntas salvas: limite razoavel na listagem', () => {
+  const db = openDb(':memory:');
+  for (let i = 0; i < SAVED_QUESTIONS_LIMIT + 5; i++) createSavedQuestion(db, `pergunta ${i}`);
+  assert.equal(listSavedQuestions(db).length, SAVED_QUESTIONS_LIMIT);
+});
+
+test('perguntas salvas: escopo por sessao; sem sessao trata como global', () => {
+  const db = openDb(':memory:');
+  const a = { sessionHash: 'a'.repeat(64) };
+  const b = { sessionHash: 'b'.repeat(64) };
+
+  const inA = createSavedQuestion(db, 'so da sessao A', a);
+  const inB = createSavedQuestion(db, 'so da sessao B', b);
+  const globalQ = createSavedQuestion(db, 'global');
+
+  // mesma pergunta em escopos diferentes nao e duplicata entre eles
+  const inBToo = createSavedQuestion(db, 'so da sessao A', b);
+  assert.notEqual(inBToo.id, inA.id);
+
+  // escopo por sessao: outra sessao nao ve a pergunta da primeira
+  const listA = listSavedQuestions(db, a);
+  const idsA = listA.map((q) => q.id);
+  assert.ok(idsA.includes(inA.id));
+  assert.ok(!idsA.includes(inB.id));
+  assert.ok(!idsA.includes(inBToo.id));
+  assert.ok(!idsA.includes(globalQ.id));
+  assert.ok(listA.some((q) => q.question === 'so da sessao A'));
+  assert.ok(!listA.some((q) => q.question === 'so da sessao B'));
+
+  const idsB = listSavedQuestions(db, b).map((q) => q.id);
+  assert.ok(idsB.includes(inB.id));
+  assert.ok(idsB.includes(inBToo.id));
+  assert.ok(!idsB.includes(inA.id));
+  assert.ok(!idsB.includes(globalQ.id));
+
+  // sem sessao: so as globais
+  const listGlobal = listSavedQuestions(db).map((q) => q.question);
+  assert.deepEqual(listGlobal, ['global']);
+
+  // dedupe por escopo
+  const globalDup = createSavedQuestion(db, 'global');
+  assert.equal(globalDup.id, globalQ.id);
+  assert.equal(listSavedQuestions(db).length, 1);
+  assert.equal(findSavedQuestion(db, 'global', a), null);
+
+  // remocao so dentro do escopo
+  assert.equal(deleteSavedQuestion(db, inA.id, b), false);
+  assert.equal(deleteSavedQuestion(db, inA.id, a), true);
+  assert.equal(deleteSavedQuestion(db, inA.id), false);
+  // global removivel sem sessao
+  assert.equal(deleteSavedQuestion(db, globalDup.id, a), false);
+  assert.equal(deleteSavedQuestion(db, globalDup.id), true);
 });

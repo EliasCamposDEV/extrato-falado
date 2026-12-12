@@ -15,6 +15,7 @@ import {
   ask,
   deleteBudget,
   deleteMyData,
+  deleteSavedQuestion,
   exportProof,
   getAnomalies,
   getBudgets,
@@ -23,6 +24,7 @@ import {
   getHealth,
   getManualSummary,
   getMyData,
+  getSavedQuestions,
   getSummary,
   getTransactions,
   getUpcoming,
@@ -30,6 +32,7 @@ import {
   recategorize,
   resetData,
   revokeConsent,
+  saveQuestion,
   setBudget,
   patchTransaction,
   explainTransaction,
@@ -53,7 +56,7 @@ import {
 } from './lib/format.ts';
 import { createRequestGate } from './lib/requestGate.ts';
 import { useMediaQuery } from './lib/useMediaQuery.ts';
-import type { AnomalyItem, AskResponse, BudgetItem, ImportResult, MonthCompare, MonthSummary, Range, Source, Transaction, UpcomingItem } from './types.ts';
+import type { AnomalyItem, AskResponse, BudgetItem, ImportResult, MonthCompare, MonthSummary, Range, SavedQuestion, Source, Transaction, UpcomingItem } from './types.ts';
 
 type ImportState =
   | { kind: 'ok'; result: ImportResult }
@@ -144,6 +147,10 @@ export default function App() {
   const [privacyBusy, setPrivacyBusy] = useState(false);
   const [privacyMsg, setPrivacyMsg] = useState<string | null>(null);
   const [myData, setMyData] = useState<MyData | null>(null);
+  // perguntas salvas: reuso num clique; clique so preenche, envio e explicito
+  const [savedQuestions, setSavedQuestions] = useState<SavedQuestion[]>([]);
+  const [savedQuestionsError, setSavedQuestionsError] = useState<string | null>(null);
+  const [savedQuestionsBusy, setSavedQuestionsBusy] = useState(false);
 
   const nextEntry = useRef(1);
   const booted = useRef(false);
@@ -378,6 +385,19 @@ export default function App() {
     void bootstrap();
   }, [bootstrap]);
 
+  // perguntas salvas: falha aqui nao derruba a tela
+  useEffect(() => {
+    let alive = true;
+    getSavedQuestions()
+      .then((res) => {
+        if (alive) setSavedQuestions(Array.isArray(res.items) ? res.items : []);
+      })
+      .catch((loadError: unknown) => {
+        if (alive) setSavedQuestionsError(messageOf(loadError));
+      });
+    return () => { alive = false; };
+  }, []);
+
   // o cabeçalho pode quebrar em duas linhas no mobile: a altura real alimenta os offsets sticky/scroll
   useEffect(() => {
     const cover = document.querySelector('.cover');
@@ -573,6 +593,41 @@ export default function App() {
     setDraft('');
     setImportState(null);
     void askQuestion(question);
+  };
+
+  /** Guarda a pergunta do campo; nao envia a consulta. */
+  const saveCurrentQuestion = async () => {
+    const question = draft.trim();
+    if (!question || readOnly) return;
+    setSavedQuestionsBusy(true);
+    setSavedQuestionsError(null);
+    try {
+      const item = await saveQuestion(question);
+      setSavedQuestions((current) => {
+        if (current.some((saved) => saved.id === item.id)) {
+          return current.map((saved) => (saved.id === item.id ? item : saved));
+        }
+        return [item, ...current].slice(0, 50);
+      });
+    } catch (saveError) {
+      setSavedQuestionsError(messageOf(saveError));
+    } finally {
+      setSavedQuestionsBusy(false);
+    }
+  };
+
+  const removeSavedQuestion = async (id: string) => {
+    if (readOnly) return;
+    setSavedQuestionsBusy(true);
+    setSavedQuestionsError(null);
+    try {
+      await deleteSavedQuestion(id);
+      setSavedQuestions((current) => current.filter((saved) => saved.id !== id));
+    } catch (removeError) {
+      setSavedQuestionsError(messageOf(removeError));
+    } finally {
+      setSavedQuestionsBusy(false);
+    }
   };
 
   const retry = () => {
@@ -1080,6 +1135,49 @@ export default function App() {
               followUps={followUps}
               inputRef={inputRef}
             />
+
+            {savedQuestions.length > 0 || (draft.trim().length > 0 && !readOnly) || savedQuestionsError ? (
+              <div className="saved-questions" aria-label="Perguntas salvas">
+                <div className="chips chips-saved" role="group" aria-label="Perguntas salvas">
+                  {savedQuestions.map((saved) => (
+                    <span key={saved.id} className="chip-group">
+                      <button
+                        type="button"
+                        className="chip chip-fill"
+                        onClick={() => setDraft(saved.question)}
+                        title={saved.question}
+                      >
+                        {saved.question}
+                      </button>
+                      {!readOnly ? (
+                        <button
+                          type="button"
+                          className="chip-remove"
+                          aria-label={`Remover pergunta salva: ${saved.question}`}
+                          onClick={() => void removeSavedQuestion(saved.id)}
+                          disabled={savedQuestionsBusy}
+                        >
+                          x
+                        </button>
+                      ) : null}
+                    </span>
+                  ))}
+                  {!readOnly && draft.trim().length > 0 ? (
+                    <button
+                      type="button"
+                      className="chip chip-save"
+                      onClick={() => void saveCurrentQuestion()}
+                      disabled={savedQuestionsBusy}
+                    >
+                      Salvar pergunta
+                    </button>
+                  ) : null}
+                </div>
+                {savedQuestionsError ? (
+                  <p className="saved-questions-error" role="alert">{savedQuestionsError}</p>
+                ) : null}
+              </div>
+            ) : null}
             </>
             ) : null}
           </section>

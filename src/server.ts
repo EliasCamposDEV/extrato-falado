@@ -79,6 +79,14 @@ import {
 } from './manual.ts';
 import { unsafeDeployReason } from './deploy.ts';
 import { clientIpFrom, parseTrustProxyHops } from './net.ts';
+import {
+  createSavedQuestion,
+  deleteSavedQuestion,
+  findSavedQuestion,
+  listSavedQuestions,
+  MAX_SAVED_QUESTION_LENGTH,
+  SavedQuestionError,
+} from './saved-questions.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 // Antes de qualquer configuracao abaixo: senha, modo demo, porta e hosts
@@ -1100,6 +1108,37 @@ export async function handler(req: IncomingMessage, res: ServerResponse): Promis
       const id = decodeURIComponent(recurringMatch[1] ?? '');
       const ok = deleteRecurringTemplate(db, id, scope);
       if (!ok) throw new HttpError(404, 'template nao encontrado');
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    // ---- Perguntas salvas (reuso num clique; envio continua explicito em /api/ask) ----
+    if (url.pathname === '/api/saved-questions' && req.method === 'GET') {
+      return sendJson(res, 200, { items: listSavedQuestions(db, scope) });
+    }
+    if (url.pathname === '/api/saved-questions' && req.method === 'POST') {
+      const body = await readJson(req);
+      const rawQuestion = typeof body.question === 'string' ? body.question : '';
+      const question = rawQuestion.trim();
+      if (!question) throw new HttpError(400, 'pergunta obrigatoria');
+      if (question.length > MAX_SAVED_QUESTION_LENGTH) {
+        throw new HttpError(400, `pergunta muito longa (max ${MAX_SAVED_QUESTION_LENGTH} caracteres)`);
+      }
+      const existing = findSavedQuestion(db, question, scope);
+      let item;
+      try {
+        item = createSavedQuestion(db, question, scope);
+      } catch (error) {
+        if (error instanceof SavedQuestionError) throw new HttpError(400, error.message);
+        throw error;
+      }
+      return sendJson(res, existing ? 200 : 201, item);
+    }
+    const savedQuestionMatch = url.pathname.match(/^\/api\/saved-questions\/([^/]+)$/);
+    if (savedQuestionMatch && req.method === 'DELETE') {
+      const id = itemIdFrom(savedQuestionMatch);
+      if (!deleteSavedQuestion(db, id, scope)) throw new HttpError(404, 'pergunta salva nao encontrada');
       res.writeHead(204);
       res.end();
       return;

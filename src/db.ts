@@ -101,6 +101,12 @@ export function openDb(file = ':memory:'): Db {
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`);
+  db.exec(`CREATE TABLE IF NOT EXISTS saved_questions (
+    id TEXT PRIMARY KEY,
+    question TEXT NOT NULL,
+    session_hash TEXT,
+    created_at TEXT NOT NULL
+  )`);
   db.exec(`CREATE TABLE IF NOT EXISTS recurring_templates (
     id TEXT PRIMARY KEY,
     amount_cents INTEGER NOT NULL,
@@ -212,6 +218,7 @@ export function openDb(file = ':memory:'): Db {
   db.exec('CREATE INDEX IF NOT EXISTS idx_manual_session ON manual_entries (session_hash)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_recurring_session ON recurring_templates (session_hash)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_budget_session ON budgets (session_hash)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_saved_questions_session ON saved_questions (session_hash)');
   return db;
 }
 

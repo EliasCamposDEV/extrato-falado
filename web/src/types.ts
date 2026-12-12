@@ -78,6 +78,20 @@ export interface BudgetItem {
   status: 'ok' | 'warn' | 'over';
 }
 
+export interface UpcomingItem {
+  date: string;
+  description: string;
+  category: string;
+  amountCents: number;
+  direction: 'in' | 'out';
+}
+
+export interface UpcomingResponse {
+  from: string;
+  to: string;
+  items: UpcomingItem[];
+}
+
 export interface MonthCompare {
   month: string;
   previousMonth: string;

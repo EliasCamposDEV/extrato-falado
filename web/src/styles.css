@@ -2438,6 +2438,9 @@ code {
 .budget-form { display: flex; gap: 8px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
 .budget-form select, .budget-form input { font-size: 12px; padding: 4px 6px; border: 1px solid var(--rule); background: var(--page); }
 .budget-remove { border: 0; background: none; cursor: pointer; color: var(--sage-deep); font-size: 16px; line-height: 1; padding: 0 4px; }
+.budgets-alert { margin: 6px 0; font-size: 12px; color: var(--ink-soft); }
+.budgets-alert.budget-warn { color: #b8860b; }
+.budgets-alert.budget-over { color: var(--stamp); }
 
 /* ---- Dashboard (extrato vs manuais, não misturados) ---- */
 .dashboard { margin-top: 38px; padding-top: 18px; border-top: 1px solid var(--rule); }

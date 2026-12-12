@@ -24,6 +24,7 @@ import {
   getMyData,
   getSummary,
   getTransactions,
+  getUpcoming,
   importFile,
   recategorize,
   resetData,
@@ -51,7 +52,7 @@ import {
 } from './lib/format.ts';
 import { createRequestGate } from './lib/requestGate.ts';
 import { useMediaQuery } from './lib/useMediaQuery.ts';
-import type { AnomalyItem, AskResponse, BudgetItem, ImportResult, MonthCompare, MonthSummary, Range, Source, Transaction } from './types.ts';
+import type { AnomalyItem, AskResponse, BudgetItem, ImportResult, MonthCompare, MonthSummary, Range, Source, Transaction, UpcomingItem } from './types.ts';
 
 type ImportState =
   | { kind: 'ok'; result: ImportResult }
@@ -105,6 +106,7 @@ export default function App() {
   const [summary, setSummary] = useState<MonthSummary | null>(null);
   const [compare, setCompare] = useState<MonthCompare | null>(null);
   const [budgets, setBudgets] = useState<BudgetItem[]>([]);
+  const [upcoming, setUpcoming] = useState<UpcomingItem[]>([]);
   const [recatMsg, setRecatMsg] = useState<string | null>(null);
   const [months, setMonths] = useState<string[]>([]);
   const [month, setMonth] = useState('');
@@ -223,6 +225,7 @@ export default function App() {
       setAnomalies([]);
       setCompare(null);
       setBudgets([]);
+      setUpcoming([]);
       setResult(null);
       setPendingQuestion('');
       setError(null);
@@ -251,13 +254,14 @@ export default function App() {
         if (!gateRef.current.isCurrent(req)) return;
         setPendingQuestion(question);
 
-        const [monthSummary, monthTransactions, answer, monthCompare, monthBudgets, monthAnomalies] = await Promise.allSettled([
+        const [monthSummary, monthTransactions, answer, monthCompare, monthBudgets, monthAnomalies, monthUpcoming] = await Promise.allSettled([
           getSummary(period, nextSource, nextAccount || undefined, nextInclude),
           getTransactions(period, 12, nextSource, nextAccount || undefined, nextInclude),
           ask(question, nextSource, nextAccount || undefined, nextInclude, undefined, nextRange ?? undefined),
           getCompare(period, nextSource, nextAccount || undefined, nextInclude),
           getBudgets(period, nextSource, nextAccount || undefined, nextInclude),
           getAnomalies(period, nextSource, nextAccount || undefined, nextInclude),
+          getUpcoming(target),
         ]);
 
         if (!gateRef.current.isCurrent(req)) return;
@@ -302,6 +306,12 @@ export default function App() {
           setBudgets(monthBudgets.value.items);
         } else {
           setBudgets([]);
+        }
+        // proximas cobrancas sao extra: falha aqui nao derruba o resto
+        if (monthUpcoming.status === 'fulfilled') {
+          setUpcoming(monthUpcoming.value.items);
+        } else {
+          setUpcoming([]);
         }
       } catch (loadError) {
         if (!gateRef.current.isCurrent(req)) return;
@@ -680,6 +690,13 @@ export default function App() {
   const suggestions = month ? suggestQuestions(month) : [];
   const followUps = result ? ['E no mês anterior?'] : [];
 
+  const overCount = budgets.filter((b) => b.status === 'over').length;
+  const warnCount = budgets.filter((b) => b.status === 'warn').length;
+  const budgetAlerts = [
+    warnCount > 0 ? countLabel(warnCount, 'orçamento perto do limite', 'orçamentos perto do limite') : null,
+    overCount > 0 ? countLabel(overCount, 'estourado', 'estourados') : null,
+  ].filter(Boolean).join(' · ');
+
   return (
     <div className="app">
       <a className="skip" href="#consulta">
@@ -986,6 +1003,11 @@ export default function App() {
                   ) : null}
                 </div>
               ))}
+              {overCount + warnCount > 0 ? (
+                <p className={`budgets-alert ${overCount > 0 ? 'budget-over' : 'budget-warn'}`}>
+                  {budgetAlerts}
+                </p>
+              ) : null}
               {readOnly ? (
                 <p className="section-note">Demo: orçamentos e edição do extrato não estão disponíveis.</p>
               ) : range ? (
@@ -1019,6 +1041,22 @@ export default function App() {
                 </div>
               )}
             </section>
+
+            {upcoming.length > 0 ? (
+              <section className="compare upcoming" aria-label="Próximas cobranças">
+                <h3 className="compare-title">Próximas cobranças</h3>
+                <ul className="compare-list">
+                  {upcoming.map((u, i) => (
+                    <li key={`${u.date}-${u.description}-${u.amountCents}-${i}`} className="compare-item">
+                      <span className="compare-cat">
+                        {dayMonth(u.date)} {u.description} <small>{u.category}</small>
+                      </span>
+                      <span className="compare-delta">{money(u.amountCents)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : null}
 
             <AskBar
               draft={draft}

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { Transaction } from '../types.ts';
 import { categoryCode } from '../lib/codes.ts';
 import { countLabel, dayMonth, moneySigned } from '../lib/format.ts';
+import { filterTransactions } from '../lib/filters.ts';
 
 interface TransactionsProps {
   items: Transaction[];
@@ -21,11 +22,21 @@ interface TransactionsProps {
   readOnly?: boolean;
 }
 
+function reaisToCents(value: string): number | null {
+  if (value.trim() === '') return null;
+  const reais = Number(value);
+  return Number.isFinite(reais) ? Math.round(reais * 100) : null;
+}
+
 export function Transactions({ items, totalCount, allLoaded, loadingAll, periodLabel, categories, notice, onLoadAll, onRecategorize, onToggleInternalTransfer, onToggleRefund, onExplain, readOnly }: TransactionsProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [menuId, setMenuId] = useState<string | null>(null);
   const [explainText, setExplainText] = useState<string>('');
+  const [filterText, setFilterText] = useState('');
+  const [filterCategory, setFilterCategory] = useState('');
+  const [minReais, setMinReais] = useState('');
+  const [maxReais, setMaxReais] = useState('');
 
   // fecha o menu ao clicar fora ou pressionar Esc (acessibilidade por teclado)
   useEffect(() => {
@@ -43,6 +54,16 @@ export function Transactions({ items, totalCount, allLoaded, loadingAll, periodL
     };
   }, [menuId]);
   const canLoadMore = !allLoaded && totalCount > items.length;
+  const minCents = reaisToCents(minReais);
+  const maxCents = reaisToCents(maxReais);
+  const filtered = filterTransactions(items, { text: filterText, category: filterCategory, minCents, maxCents });
+  const filtersActive = Boolean(filterText.trim() || filterCategory || minReais.trim() || maxReais.trim());
+  const clearFilters = () => {
+    setFilterText('');
+    setFilterCategory('');
+    setMinReais('');
+    setMaxReais('');
+  };
 
   const handleSave = async (id: string, category: string, applyAll: boolean) => {
     setSaving(true);
@@ -75,12 +96,61 @@ export function Transactions({ items, totalCount, allLoaded, loadingAll, periodL
       <div className="section-head">
         <h2 id="lancamentos-title">Lançamentos do {periodLabel}</h2>
         <p>
-          {countLabel(items.length, 'linha', 'linhas')} de {countLabel(totalCount, 'lançamento', 'lançamentos')}
+          {filtersActive
+            ? `${filtered.length} de ${items.length}`
+            : <>{countLabel(items.length, 'linha', 'linhas')} de {countLabel(totalCount, 'lançamento', 'lançamentos')}</>}
         </p>
       </div>
 
-      {items.length === 0 ? (
-        <p className="section-empty">Nenhum lançamento neste {periodLabel}.</p>
+      <div className="transaction-filters" role="group" aria-label="Filtros de lançamentos">
+        <div className="field">
+          <label htmlFor="transactions-filter-text">Buscar lançamento</label>
+          <input
+            id="transactions-filter-text"
+            type="search"
+            value={filterText}
+            onChange={(e) => setFilterText(e.target.value)}
+            placeholder="Merchant ou descrição"
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="transactions-filter-category">Categoria</label>
+          <select id="transactions-filter-category" value={filterCategory} onChange={(e) => setFilterCategory(e.target.value)}>
+            <option value="">Todas as categorias</option>
+            {categories.map((c) => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="transactions-filter-min">Valor mínimo (R$)</label>
+          <input
+            id="transactions-filter-min"
+            type="number"
+            step="0.01"
+            value={minReais}
+            onChange={(e) => setMinReais(e.target.value)}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="transactions-filter-max">Valor máximo (R$)</label>
+          <input
+            id="transactions-filter-max"
+            type="number"
+            step="0.01"
+            value={maxReais}
+            onChange={(e) => setMaxReais(e.target.value)}
+          />
+        </div>
+        {filtersActive ? (
+          <button type="button" className="source-clear" onClick={clearFilters}>Limpar filtros</button>
+        ) : null}
+      </div>
+
+      {filtered.length === 0 ? (
+        <p className="section-empty">
+          {items.length === 0 ? `Nenhum lançamento neste ${periodLabel}.` : 'Nenhum lançamento com esses filtros.'}
+        </p>
       ) : (
         <div className="expenses">
           <div className="expenses-head">
@@ -90,7 +160,7 @@ export function Transactions({ items, totalCount, allLoaded, loadingAll, periodL
             <span className="right">Valor</span>
           </div>
 
-          {items.map((item, index) => (
+          {filtered.map((item, index) => (
             <div className="expense" key={item.id ?? `${item.postedAt}-${item.merchant}-${index}`}>
               <span className="code">{dayMonth(item.postedAt)}</span>
               <span className="expense-label">

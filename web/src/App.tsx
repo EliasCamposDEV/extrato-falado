@@ -85,6 +85,16 @@ const MAX_PDF = 8 * 1024 * 1024;
 
 const SECTION_IDS = ['consulta', 'lancamentos', 'manuais', 'openfinance', 'dashboard', 'como-funciona'];
 
+function exportHref(format: 'pdf' | 'csv' | 'ofx', source: Source, range: Range | null, account: string, includeInternal: boolean): string {
+  const params = new URLSearchParams();
+  if (source !== 'all') params.set('source', source);
+  if (range) { params.set('from', range.from); params.set('to', range.to); }
+  if (account) params.set('account', account);
+  if (includeInternal) params.set('includeInternal', '1');
+  const query = params.toString();
+  return `/api/export/${format}` + (query ? '?' + query : '');
+}
+
 export default function App() {
   const [summary, setSummary] = useState<MonthSummary | null>(null);
   const [compare, setCompare] = useState<MonthCompare | null>(null);
@@ -858,15 +868,11 @@ export default function App() {
                 </label>
               ) : null}
               {source !== 'manual' ? (
-                <a className="export-pdf" href={(() => {
-                  const params = new URLSearchParams();
-                  if (source !== 'all') params.set('source', source);
-                  if (range) { params.set('from', range.from); params.set('to', range.to); }
-                  if (account) params.set('account', account);
-                  if (includeInternal) params.set('includeInternal', '1');
-                  const query = params.toString();
-                  return '/api/export/pdf' + (query ? '?' + query : '');
-                })()} target="_blank" rel="noopener">Exportar PDF</a>
+                <>
+                  <a className="export-pdf" href={exportHref('pdf', source, range, account, includeInternal)} target="_blank" rel="noopener">Exportar PDF</a>
+                  <a className="export-pdf" href={exportHref('csv', source, range, account, includeInternal)} target="_blank" rel="noopener">Exportar CSV</a>
+                  <a className="export-pdf" href={exportHref('ofx', source, range, account, includeInternal)} target="_blank" rel="noopener">Exportar OFX</a>
+                </>
               ) : null}
               {source !== 'manual' && !readOnly && summary && summary.sources && summary.sources.imported ? (
                 <button type="button" className="source-clear" onClick={async () => { try { const res = await resetData("imported"); setImportState({ kind: "ok", result: { read: res.removed, inserted: 0, duplicates: 0, format: "csv", month: res.summary.month, summary: res.summary } as any }); setSource("all"); setMonths(res.summary.months); await loadMonth(pickMonth(res.summary.months)); } catch (e) { setImportState({ kind: "error", message: e instanceof Error ? e.message : "Erro" }); } }}>

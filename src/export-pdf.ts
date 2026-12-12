@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import PDFDocument from 'pdfkit';
 
 import { sessionFilter, type Db } from './db.ts';
@@ -51,11 +53,23 @@ function pdfToBuffer(build: (doc: PDFKit.PDFDocument) => void): Promise<Buffer> 
   });
 }
 
-/**
- * Super extrato: todos os lancamentos, ordenados por mes, conta e data,
- * com subtotal por mes e resumo por conta. E o papel que fecha o mes.
- */
-export function buildStatementPdf(db: Db, options?: { source?: string; from?: string; to?: string; account?: string; includeInternal?: boolean; includeManual?: boolean; scope?: Scope }): Promise<Buffer> {
+export interface StatementQueryOptions {
+  source?: string;
+  from?: string;
+  to?: string;
+  account?: string;
+  includeInternal?: boolean;
+  includeManual?: boolean;
+  scope?: Scope;
+}
+
+export interface StatementExportRow extends StatementRow {
+  id?: string | null;
+  fitid?: string | null;
+}
+
+/** Consulta comum do super extrato: PDF, CSV e OFX leem os mesmos lancamentos. */
+export function queryStatementRows(db: Db, options?: StatementQueryOptions): StatementExportRow[] {
   const source = options?.source;
   const account = options?.account;
   const includeInternal = options?.includeInternal;
@@ -72,11 +86,11 @@ export function buildStatementPdf(db: Db, options?: { source?: string; from?: st
   const where = clauses.length ? 'WHERE ' + clauses.join(' AND ') : '';
   const rows = db
     .prepare(
-      `SELECT posted_at, account, description, merchant, category, amount_cents
+      `SELECT id, fitid, posted_at, account, description, merchant, category, amount_cents
        FROM transactions ${where}
        ORDER BY posted_at ASC, account ASC, ABS(amount_cents) DESC`,
     )
-    .all(...params) as unknown as StatementRow[];
+    .all(...params) as unknown as StatementExportRow[];
 
   if (options?.includeManual) {
     const from = options.from ?? rows[0]?.posted_at ?? new Date().toISOString().slice(0, 10);
@@ -84,6 +98,8 @@ export function buildStatementPdf(db: Db, options?: { source?: string; from?: st
     const manual = listManualWithVirtual(db, { from, to, limit: 100000 }, options?.scope);
     for (const m of manual) {
       rows.push({
+        id: m.id,
+        fitid: null,
         posted_at: m.postedAt,
         account: m.account,
         description: m.description,
@@ -92,8 +108,123 @@ export function buildStatementPdf(db: Db, options?: { source?: string; from?: st
         amount_cents: m.direction === 'out' ? -m.amountCents : m.amountCents,
       });
     }
-    rows.sort((a, b) => (a.posted_at < b.posted_at ? -1 : a.posted_at > b.posted_at ? 1 : 0));
+    rows.sort((a, b) =>
+      (a.posted_at < b.posted_at ? -1 : a.posted_at > b.posted_at ? 1 : 0) ||
+      (a.account < b.account ? -1 : a.account > b.account ? 1 : 0),
+    );
   }
+
+  return rows;
+}
+
+function centsToCommaReais(cents: number): string {
+  const negative = cents < 0;
+  const abs = Math.abs(cents);
+  const reais = Math.floor(abs / 100);
+  const centavos = String(abs % 100).padStart(2, '0');
+  return `${negative ? '-' : ''}${reais},${centavos}`;
+}
+
+function centsToDecimalReais(cents: number): string {
+  const negative = cents < 0;
+  const abs = Math.abs(cents);
+  const reais = Math.floor(abs / 100);
+  const centavos = String(abs % 100).padStart(2, '0');
+  return `${negative ? '-' : ''}${reais}.${centavos}`;
+}
+
+function csvField(value: string): string {
+  if (/[;"\r\n]/.test(value)) return '"' + value.replace(/"/g, '""') + '"';
+  return value;
+}
+
+/** CSV ; com BOM UTF-8 e CRLF, valores em reais com virgula. */
+export function buildStatementCsv(db: Db, options?: StatementQueryOptions): string {
+  const rows = queryStatementRows(db, options);
+  const lines = ['Data;Conta;Descricao;Categoria;Valor'];
+  for (const row of rows) {
+    lines.push([
+      String(row.posted_at ?? '').slice(0, 10),
+      String(row.account ?? ''),
+      String(row.description ?? ''),
+      String(row.category ?? ''),
+      centsToCommaReais(Number(row.amount_cents) || 0),
+    ].map(csvField).join(';'));
+  }
+  return '\uFEFF' + lines.join('\r\n') + '\r\n';
+}
+
+function ofxText(value: string, limit?: number): string {
+  const raw = String(value ?? '');
+  const shortened = limit ? Array.from(raw).slice(0, limit).join('') : raw;
+  return shortened
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function fitidFor(row: StatementExportRow): string {
+  const existing = String(row.fitid ?? '').trim() || String(row.id ?? '').trim();
+  if (existing) return existing;
+  const date = String(row.posted_at ?? '').slice(0, 10).replace(/-/g, '');
+  const amount = Number(row.amount_cents) || 0;
+  const merchant = String(row.merchant || row.description || '');
+  const hash = createHash('sha256').update(merchant).digest('hex');
+  return `${date}-${amount}-${hash}`;
+}
+
+/** OFX 1.0.2 SGML com um STMTTRN por lancamento. */
+export function buildStatementOfx(db: Db, options?: StatementQueryOptions): string {
+  const rows = queryStatementRows(db, options);
+  const transactions = rows.map((row) => {
+    const amount = Number(row.amount_cents) || 0;
+    const posted = String(row.posted_at ?? '').slice(0, 10).replace(/-/g, '');
+    const merchant = String(row.merchant || row.description || '');
+    const description = String(row.description ?? '');
+    return [
+      '<STMTTRN>',
+      `<TRNTYPE>${amount < 0 ? 'DEBIT' : 'CREDIT'}</TRNTYPE>`,
+      `<DTPOSTED>${posted}</DTPOSTED>`,
+      `<TRNAMT>${centsToDecimalReais(amount)}</TRNAMT>`,
+      `<FITID>${ofxText(fitidFor(row))}</FITID>`,
+      `<NAME>${ofxText(merchant, 32)}</NAME>`,
+      `<MEMO>${ofxText(description)}</MEMO>`,
+      '</STMTTRN>',
+    ].join('\n');
+  });
+
+  return [
+    'OFXHEADER:100',
+    'DATA:OFXSGML',
+    'VERSION:102',
+    'SECURITY:NONE',
+    'ENCODING:UTF-8',
+    'CHARSET:NONE',
+    'COMPRESSION:NONE',
+    'OLDFILEUID:NONE',
+    'NEWFILEUID:NONE',
+    '',
+    '<OFX>',
+    '<BANKMSGSRSV1>',
+    '<STMTTRNRS>',
+    '<STMTRS>',
+    '<BANKTRANLIST>',
+    ...transactions,
+    '</BANKTRANLIST>',
+    '</STMTRS>',
+    '</STMTTRNRS>',
+    '</BANKMSGSRSV1>',
+    '</OFX>',
+    '',
+  ].join('\n');
+}
+
+/**
+ * Super extrato: todos os lancamentos, ordenados por mes, conta e data,
+ * com subtotal por mes e resumo por conta. E o papel que fecha o mes.
+ */
+export function buildStatementPdf(db: Db, options?: StatementQueryOptions): Promise<Buffer> {
+  const rows = queryStatementRows(db, options);
 
   return pdfToBuffer((doc) => {
     const left = 40;

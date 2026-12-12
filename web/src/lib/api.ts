@@ -11,6 +11,7 @@ import type {
   OpenFinanceSyncResult,
   Range,
   RecurringTemplate,
+  SavedQuestion,
   Transaction,
   UpcomingResponse,
   WhatIfInput,
@@ -216,6 +217,25 @@ export function getSummary(period?: Period, source?: string, account?: string, i
   if (includeManual) params.set('includeManual', '1');
   const query = params.toString() ? `?${params.toString()}` : '';
   return request<MonthSummary>(`/api/summary${query}`);
+}
+
+// ---- Perguntas salvas ----
+
+export function getSavedQuestions(): Promise<{ items: SavedQuestion[] }> {
+  return request<{ items: SavedQuestion[] }>('/api/saved-questions');
+}
+
+/** Guarda a pergunta; se ja existia identica, devolve a salva. Nao dispara /api/ask. */
+export function saveQuestion(question: string): Promise<SavedQuestion> {
+  return request<SavedQuestion>('/api/saved-questions', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ question }),
+  });
+}
+
+export function deleteSavedQuestion(id: string): Promise<void> {
+  return request<void>(`/api/saved-questions/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
 export function ask(

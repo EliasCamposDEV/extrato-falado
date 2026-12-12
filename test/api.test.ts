@@ -1877,3 +1877,94 @@ test('api: demo publica nao bloqueia POST /api/what-if (somente leitura)', async
   assert.equal(reply.status, 200, JSON.stringify(reply.body));
   assert.equal(reply.body.cutPct, 50);
 });
+
+// --- Perguntas salvas ---
+
+test('api: perguntas salvas - criar, listar, duplicar, remover', async () => {
+  const question = `Pergunta salva teste ${Date.now()} quanto gastei com mercado em outubro?`;
+  const created = await post('/api/saved-questions', { question: `  ${question}  ` });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  assert.ok(created.body.id);
+  assert.equal(created.body.question, question);
+  assert.ok(created.body.createdAt);
+
+  const listed = await call('/api/saved-questions');
+  assert.equal(listed.status, 200);
+  assert.ok(Array.isArray(listed.body.items));
+  assert.ok(listed.body.items.some((item: any) => item.id === created.body.id && item.question === question));
+
+  const duplicate = await post('/api/saved-questions', { question });
+  assert.equal(duplicate.status, 200, JSON.stringify(duplicate.body));
+  assert.equal(duplicate.body.id, created.body.id);
+  const listed2 = await call('/api/saved-questions');
+  assert.equal(listed2.body.items.filter((item: any) => item.question === question).length, 1);
+
+  const removed = await del(`/api/saved-questions/${created.body.id}`);
+  assert.equal(removed.status, 204);
+  const after = await call('/api/saved-questions');
+  assert.ok(!after.body.items.some((item: any) => item.id === created.body.id));
+});
+
+test('api: perguntas salvas - id inexistente retorna 404', async () => {
+  const r = await del('/api/saved-questions/nao-existe');
+  assert.equal(r.status, 404);
+});
+
+test('api: perguntas salvas - validacao de question vazio ou muito longo retorna 400', async () => {
+  const empty = await post('/api/saved-questions', { question: '' });
+  assert.equal(empty.status, 400);
+  const blank = await post('/api/saved-questions', { question: '   ' });
+  assert.equal(blank.status, 400);
+  const missing = await post('/api/saved-questions', {});
+  assert.equal(missing.status, 400);
+  const nonString = await post('/api/saved-questions', { question: 42 });
+  assert.equal(nonString.status, 400);
+  const tooLong = await post('/api/saved-questions', { question: 'x'.repeat(501) });
+  assert.equal(tooLong.status, 400);
+  const ok = await post('/api/saved-questions', { question: 'x'.repeat(500) });
+  assert.equal(ok.status, 201, JSON.stringify(ok.body));
+  await del(`/api/saved-questions/${ok.body.id}`);
+});
+
+test('api: perguntas salvas - escopo por sessao; outra sessao nao ve nem apaga', async () => {
+  const question = `pergunta isolada por sessao ${Date.now()}`;
+  const headersA = { 'content-type': 'application/json', cookie: SESSION_A };
+  const headersB = { 'content-type': 'application/json', cookie: SESSION_B };
+
+  const created = await callAt(BASE, '/api/saved-questions', {
+    method: 'POST', headers: headersA, body: JSON.stringify({ question }),
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+
+  const listA = await callAt(BASE, '/api/saved-questions', { headers: { cookie: SESSION_A } });
+  assert.ok(listA.body.items.some((item: any) => item.id === created.body.id));
+
+  const listB = await callAt(BASE, '/api/saved-questions', { headers: { cookie: SESSION_B } });
+  assert.ok(!listB.body.items.some((item: any) => item.id === created.body.id));
+  assert.ok(!listB.body.items.some((item: any) => item.question === question));
+
+  const listNoSession = await call('/api/saved-questions');
+  assert.ok(!listNoSession.body.items.some((item: any) => item.id === created.body.id));
+
+  const crossDelete = await callAt(BASE, `/api/saved-questions/${created.body.id}`, { method: 'DELETE', headers: headersB });
+  assert.equal(crossDelete.status, 404);
+
+  const removed = await callAt(BASE, `/api/saved-questions/${created.body.id}`, { method: 'DELETE', headers: headersA });
+  assert.equal(removed.status, 204);
+});
+
+test('api: demo publica bloqueia perguntas salvas (POST e DELETE); GET continua', async () => {
+  const blocked = await demoCall('/api/saved-questions', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ question: 'quanto gastei em outubro?' }),
+  });
+  assert.equal(blocked.status, 403, JSON.stringify(blocked.body));
+
+  const blockedDelete = await demoCall('/api/saved-questions/qualquer', { method: 'DELETE' });
+  assert.equal(blockedDelete.status, 403, JSON.stringify(blockedDelete.body));
+
+  const list = await demoCall('/api/saved-questions');
+  assert.equal(list.status, 200, JSON.stringify(list.body));
+  assert.ok(Array.isArray(list.body.items));
+});

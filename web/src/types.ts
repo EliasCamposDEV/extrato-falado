@@ -1,5 +1,12 @@
 export type Source = 'all' | 'sample' | 'imported' | 'manual';
 
+/** Pergunta frequente guardada pelo usuario para reuso num clique. */
+export interface SavedQuestion {
+  id: string;
+  question: string;
+  createdAt: string;
+}
+
 export type Intent = 'sum' | 'count' | 'average' | 'breakdown' | 'list';
 export type Direction = 'in' | 'out' | 'any';
 export type GroupBy = 'category' | 'merchant' | 'month' | 'day';

@@ -1187,6 +1187,58 @@ test('api: manual - recorrencia virtual aparece no mes', async () => {
   await del(`/api/recurring/${tmpl.body.id}`);
 });
 
+test('api: upcoming - sem templates retorna items vazio', async () => {
+  const r = await call('/api/upcoming?month=2026-12&days=90');
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.match(r.body.from, /^\d{4}-\d{2}-\d{2}$/);
+  assert.match(r.body.to, /^\d{4}-\d{2}-\d{2}$/);
+  assert.ok(Array.isArray(r.body.items));
+  assert.deepEqual(r.body.items, []);
+});
+
+test('api: upcoming - recorrencia virtual aparece com formato e ordenacao', async () => {
+  const d = new Date();
+  const month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  const description = 'cobranca teste upcoming';
+  const tmpl = await post('/api/recurring', {
+    amount: 3490,
+    direction: 'out',
+    category: 'Assinaturas',
+    description,
+    frequency: 'monthly',
+    dayOfMonth: 1,
+    startDate: `${month}-01`,
+    active: true,
+  });
+  assert.equal(tmpl.status, 201, JSON.stringify(tmpl.body));
+  try {
+    const r = await call(`/api/upcoming?month=${month}&days=90`);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.match(r.body.from, /^\d{4}-\d{2}-\d{2}$/);
+    assert.match(r.body.to, /^\d{4}-\d{2}-\d{2}$/);
+    assert.ok(Array.isArray(r.body.items));
+    assert.ok(r.body.items.length >= 1, JSON.stringify(r.body));
+    assert.ok(r.body.items.length <= 100);
+    for (const item of r.body.items) {
+      assert.match(item.date, /^\d{4}-\d{2}-\d{2}$/);
+      assert.equal(typeof item.description, 'string');
+      assert.equal(typeof item.category, 'string');
+      assert.ok(Number.isInteger(item.amountCents));
+      assert.ok(item.direction === 'in' || item.direction === 'out');
+      assert.ok(item.date >= r.body.from && item.date <= r.body.to);
+    }
+    const dates = r.body.items.map((i: any) => i.date);
+    assert.deepEqual(dates, [...dates].sort());
+    const found = r.body.items.find((i: any) => i.description === description);
+    assert.ok(found, `cobranca virtual nao apareceu: ${JSON.stringify(r.body.items)}`);
+    assert.equal(found.category, 'Assinaturas');
+    assert.equal(found.amountCents, 3490);
+    assert.equal(found.direction, 'out');
+  } finally {
+    await del(`/api/recurring/${tmpl.body.id}`);
+  }
+});
+
 test('api: manual - summary includeManual (default false)', async () => {
   const m = await post('/api/manual', { amount: 1000, postedAt: '2026-10-20', category: 'Mercado' });
   assert.equal(m.status, 201);

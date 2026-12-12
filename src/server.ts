@@ -72,6 +72,7 @@ import {
   listRecurringTemplates,
   updateRecurringTemplate,
   deleteRecurringTemplate,
+  virtualEntriesForPeriod,
   type ManualEntry,
   type RecurringTemplate,
 } from './manual.ts';
@@ -431,6 +432,12 @@ async function readJson(req: IncomingMessage, maxBytes = MAX_JSON_BODY): Promise
 function currentMonth(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function addDays(iso: string, delta: number): string {
+  const date = new Date(`${iso}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + delta);
+  return date.toISOString().slice(0, 10);
 }
 
 function validMonth(value: string): boolean {
@@ -804,6 +811,31 @@ export async function handler(req: IncomingMessage, res: ServerResponse): Promis
       if (!category) throw new HttpError(400, 'categoria obrigatoria');
       deleteBudget(db, category, month, scope);
       return sendJson(res, 200, { ok: true });
+    }
+
+    if (url.pathname === '/api/upcoming' && req.method === 'GET') {
+      const month = url.searchParams.get('month') ?? currentMonth();
+      if (!validMonth(month)) throw new HttpError(400, 'mes invalido (use YYYY-MM)');
+      const rawDays = url.searchParams.get('days');
+      let days = rawDays == null ? 60 : Number(rawDays);
+      if (!Number.isFinite(days) || days <= 0) days = 60;
+      days = Math.min(120, Math.max(1, Math.floor(days)));
+      const hoje = new Date().toISOString().slice(0, 10);
+      // horizonte: comeca em hoje ou no inicio do mes pedido, o que for mais tarde
+      const from = hoje > `${month}-01` ? hoje : `${month}-01`;
+      const to = addDays(from, days);
+      const items = virtualEntriesForPeriod(db, from, to, scope)
+        .filter((e) => e.postedAt >= hoje && e.postedAt <= to && e.postedAt >= from)
+        .sort((a, b) => (a.postedAt < b.postedAt ? -1 : a.postedAt > b.postedAt ? 1 : 0))
+        .slice(0, 100)
+        .map((e) => ({
+          date: e.postedAt,
+          description: e.description,
+          category: e.category,
+          amountCents: e.amountCents,
+          direction: e.direction,
+        }));
+      return sendJson(res, 200, { from, to, items });
     }
 
     if (url.pathname === '/api/anomalies' && req.method === 'GET') {

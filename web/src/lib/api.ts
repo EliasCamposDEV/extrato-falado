@@ -12,6 +12,7 @@ import type {
   Range,
   RecurringTemplate,
   Transaction,
+  UpcomingResponse,
 } from '../types.ts';
 
 /** Um mês ("2026-10") ou um período livre. */
@@ -175,6 +176,14 @@ export function setBudget(category: string, month: string, limitCents: number): 
 export function deleteBudget(category: string, month: string): Promise<{ ok: boolean }> {
   const params = new URLSearchParams({ category, month });
   return request(`/api/budgets?${params.toString()}`, { method: 'DELETE' });
+}
+
+export function getUpcoming(month?: string, days?: number): Promise<UpcomingResponse> {
+  const params = new URLSearchParams();
+  if (month) params.set('month', month);
+  if (days != null) params.set('days', String(days));
+  const query = params.toString() ? `?${params.toString()}` : '';
+  return request<UpcomingResponse>(`/api/upcoming${query}`);
 }
 
 export function getCompare(period?: Period, source?: string, account?: string, includeInternal?: boolean, includeManual?: boolean): Promise<MonthCompare> {

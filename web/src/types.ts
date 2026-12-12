@@ -145,6 +145,27 @@ export interface MonthSummary {
   includeManual?: boolean;
 }
 
+/** Gasto fora do padrao: valor muito acima da mediana historica da categoria. */
+export interface AnomalyItem {
+  id: string;
+  postedAt: string;
+  merchant: string;
+  description: string;
+  category: string;
+  account: string;
+  amountCents: number;
+  medianCents: number;
+  ratio: number;
+}
+
+export interface AnomalyResponse {
+  month: string;
+  from: string;
+  to: string;
+  items: AnomalyItem[];
+  evaluatedCategories: number;
+}
+
 export interface Transaction {
   id?: string;
   postedAt: string;

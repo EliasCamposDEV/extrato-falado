@@ -50,6 +50,7 @@ import {
   type Scope,
 } from './privacy.ts';
 import {
+  anomalies,
   budgetsForPeriod,
   comparePeriods,
   invoices,
@@ -803,6 +804,26 @@ export async function handler(req: IncomingMessage, res: ServerResponse): Promis
       if (!category) throw new HttpError(400, 'categoria obrigatoria');
       deleteBudget(db, category, month, scope);
       return sendJson(res, 200, { ok: true });
+    }
+
+    if (url.pathname === '/api/anomalies' && req.method === 'GET') {
+      const source = url.searchParams.get('source') ?? undefined;
+      const account = url.searchParams.get('account') ?? undefined;
+      const includeInternal = url.searchParams.get('includeInternal') === '1';
+      const period = periodFromQuery(url);
+      const result = anomalies(
+        db,
+        period,
+        { source: source && source !== 'all' ? source : undefined, account, includeInternal },
+        scope,
+      );
+      return sendJson(res, 200, {
+        month: period.to.slice(0, 7),
+        from: period.from,
+        to: period.to,
+        items: result.items,
+        evaluatedCategories: result.evaluatedCategories,
+      });
     }
 
     if (url.pathname === '/api/transactions' && req.method === 'GET') {

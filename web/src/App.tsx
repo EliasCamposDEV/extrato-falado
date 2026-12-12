@@ -15,6 +15,7 @@ import {
   deleteBudget,
   deleteMyData,
   exportProof,
+  getAnomalies,
   getBudgets,
   getCompare,
   getConsent,
@@ -50,7 +51,7 @@ import {
 } from './lib/format.ts';
 import { createRequestGate } from './lib/requestGate.ts';
 import { useMediaQuery } from './lib/useMediaQuery.ts';
-import type { AskResponse, BudgetItem, ImportResult, MonthCompare, MonthSummary, Range, Source, Transaction } from './types.ts';
+import type { AnomalyItem, AskResponse, BudgetItem, ImportResult, MonthCompare, MonthSummary, Range, Source, Transaction } from './types.ts';
 
 type ImportState =
   | { kind: 'ok'; result: ImportResult }
@@ -59,6 +60,11 @@ type ImportState =
 
 function messageOf(error: unknown): string {
   return error instanceof Error && error.message ? error.message : 'Erro inesperado';
+}
+
+/** Multiplo vs mediana em pt-BR: "3,2x". */
+function ratioPt(value: number): string {
+  return value.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 }
 
 async function readTextFile(file: File): Promise<string> {
@@ -107,6 +113,7 @@ export default function App() {
   const [draftTo, setDraftTo] = useState('');
   const [result, setResult] = useState<AskResponse | null>(null);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [anomalies, setAnomalies] = useState<AnomalyItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingAll, setLoadingAll] = useState(false);
   const [allLoaded, setAllLoaded] = useState(false);
@@ -213,6 +220,7 @@ export default function App() {
       setRange(nextRange);
       setSummary(null);
       setTransactions([]);
+      setAnomalies([]);
       setCompare(null);
       setBudgets([]);
       setResult(null);
@@ -243,12 +251,13 @@ export default function App() {
         if (!gateRef.current.isCurrent(req)) return;
         setPendingQuestion(question);
 
-        const [monthSummary, monthTransactions, answer, monthCompare, monthBudgets] = await Promise.allSettled([
+        const [monthSummary, monthTransactions, answer, monthCompare, monthBudgets, monthAnomalies] = await Promise.allSettled([
           getSummary(period, nextSource, nextAccount || undefined, nextInclude),
           getTransactions(period, 12, nextSource, nextAccount || undefined, nextInclude),
           ask(question, nextSource, nextAccount || undefined, nextInclude, undefined, nextRange ?? undefined),
           getCompare(period, nextSource, nextAccount || undefined, nextInclude),
           getBudgets(period, nextSource, nextAccount || undefined, nextInclude),
+          getAnomalies(period, nextSource, nextAccount || undefined, nextInclude),
         ]);
 
         if (!gateRef.current.isCurrent(req)) return;
@@ -265,6 +274,12 @@ export default function App() {
           setTransactions(monthTransactions.value.items);
         } else {
           hasError = true;
+        }
+        // anomalia e extra: falha aqui nao derruba a lista de lancamentos
+        if (monthAnomalies.status === 'fulfilled') {
+          setAnomalies(monthAnomalies.value.items);
+        } else {
+          setAnomalies([]);
         }
 
         if (hasError) {
@@ -1018,6 +1033,26 @@ export default function App() {
             </>
             ) : null}
           </section>
+
+          {source !== 'manual' && anomalies.length > 0 ? (
+            <section className="compare anomalies" aria-label="Gastos fora do padrão">
+              <h3 className="compare-title">Gastos fora do padrão</h3>
+              <ul className="compare-list">
+                {anomalies.slice(0, 5).map((a) => (
+                  <li key={a.id} className="compare-item">
+                    <span className="compare-cat">
+                      {a.merchant}
+                      <small> {a.category}</small>
+                    </span>
+                    <span className="compare-delta">
+                      {money(a.amountCents)}{' '}
+                      <small>({ratioPt(a.ratio)}x a mediana da categoria)</small>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
 
           {source !== 'manual' ? (
           <Transactions

@@ -419,18 +419,47 @@ export function getRecurringTemplates(activeOnly = false): Promise<{ items: Recu
   const query = params.toString() ? `?${params.toString()}` : '';
   return request<{ items: RecurringTemplate[] }>(`/api/recurring${query}`);
 }
-export function createRecurringTemplate(payload: Omit<RecurringTemplate, 'id' | 'createdAt'>): Promise<RecurringTemplate> {
+
+export interface RecurringInput {
+  amountCents: number;
+  direction?: 'in' | 'out';
+  category: string;
+  description?: string;
+  frequency: 'weekly' | 'monthly';
+  dayOfMonth?: number | null;
+  weekday?: number | null;
+  startDate: string;
+  endDate?: string | null;
+  active?: boolean;
+}
+
+function toRecurringBody(payload: Partial<RecurringInput>): Record<string, unknown> {
+  const body: Record<string, unknown> = {};
+  if (payload.amountCents !== undefined) body.amount = payload.amountCents;
+  if (payload.direction !== undefined) body.direction = payload.direction;
+  if (payload.category !== undefined) body.category = payload.category;
+  if (payload.description !== undefined) body.description = payload.description;
+  if (payload.frequency !== undefined) body.frequency = payload.frequency;
+  if (payload.dayOfMonth !== undefined) body.dayOfMonth = payload.dayOfMonth;
+  if (payload.weekday !== undefined) body.weekday = payload.weekday;
+  if (payload.startDate !== undefined) body.startDate = payload.startDate;
+  if (payload.endDate !== undefined) body.endDate = payload.endDate;
+  if (payload.active !== undefined) body.active = payload.active;
+  return body;
+}
+
+export function createRecurringTemplate(payload: RecurringInput): Promise<RecurringTemplate> {
   return request<RecurringTemplate>('/api/recurring', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(payload),
+    body: JSON.stringify(toRecurringBody(payload)),
   });
 }
-export function updateRecurringTemplate(id: string, payload: Partial<Omit<RecurringTemplate, 'id' | 'createdAt'>>): Promise<RecurringTemplate> {
+export function updateRecurringTemplate(id: string, payload: Partial<RecurringInput>): Promise<RecurringTemplate> {
   return request<RecurringTemplate>(`/api/recurring/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(payload),
+    body: JSON.stringify(toRecurringBody(payload)),
   });
 }
 export function deleteRecurringTemplate(id: string): Promise<void> {

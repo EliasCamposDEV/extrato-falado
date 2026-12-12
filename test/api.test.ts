@@ -1796,3 +1796,84 @@ test('api: /api/anomalies aceita periodo livre, source/account e includeInternal
   const badMonth = await call('/api/anomalies?month=2026-13');
   assert.equal(badMonth.status, 400);
 });
+
+test('api: POST /api/what-if simula corte de categoria no mes', async () => {
+  const csv = 'data;descricao;valor\n05/10/2026;IFOOD *RESTAURANTE;-67,50\n';
+  const imported = await post('/api/import', { filename: 'whatif-oct.csv', content: csv });
+  assert.equal(imported.status, 200, JSON.stringify(imported.body));
+
+  const month = '2026-10';
+  const category = 'Alimentação';
+  const res = await post('/api/what-if', { month, category, cutPct: 50 });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const body = res.body;
+  assert.deepEqual(body.period, { from: '2026-10-01', to: '2026-10-31' });
+  assert.equal(body.category, category);
+  assert.equal(body.cutPct, 50);
+  assert.ok(body.categorySpendCents > 0, 'categoria conhecida com gasto');
+  assert.equal(body.savingCents, Math.round(body.categorySpendCents * 0.5));
+  assert.equal(body.projectedOutCents, body.currentOutCents - body.savingCents);
+  assert.ok(body.projectedOutCents >= 0);
+  assert.equal(body.savingCents, Math.round(body.categorySpendCents * 50 / 100));
+  const expectedShare = body.currentOutCents > 0 ? Math.round((body.categorySpendCents / body.currentOutCents) * 1000) / 10 : 0;
+  assert.equal(body.categorySharePct, expectedShare);
+});
+
+test('api: POST /api/what-if aceita periodo livre from/to', async () => {
+  const res = await post('/api/what-if', { from: '2026-10-01', to: '2026-10-15', category: 'Alimentação', cutPct: 25 });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.deepEqual(res.body.period, { from: '2026-10-01', to: '2026-10-15' });
+  assert.equal(res.body.cutPct, 25);
+});
+
+test('api: POST /api/what-if rejeita cutPct invalido', async () => {
+  const base = { month: '2026-10', category: 'Alimentação' };
+  const zero = await post('/api/what-if', { ...base, cutPct: 0 });
+  assert.equal(zero.status, 400, JSON.stringify(zero.body));
+  const over = await post('/api/what-if', { ...base, cutPct: 101 });
+  assert.equal(over.status, 400, JSON.stringify(over.body));
+  const missing = await post('/api/what-if', { ...base });
+  assert.equal(missing.status, 400, JSON.stringify(missing.body));
+  const negative = await post('/api/what-if', { ...base, cutPct: -5 });
+  assert.equal(negative.status, 400, JSON.stringify(negative.body));
+  const wrongType = await post('/api/what-if', { ...base, cutPct: '50' });
+  assert.equal(wrongType.status, 400, JSON.stringify(wrongType.body));
+  const notFinite = await post('/api/what-if', { ...base, cutPct: null });
+  assert.equal(notFinite.status, 400, JSON.stringify(notFinite.body));
+});
+
+test('api: POST /api/what-if rejeita categoria invalida', async () => {
+  const base = { month: '2026-10', cutPct: 50 };
+  const empty = await post('/api/what-if', { ...base, category: '' });
+  assert.equal(empty.status, 400, JSON.stringify(empty.body));
+  const blank = await post('/api/what-if', { ...base, category: '   ' });
+  assert.equal(blank.status, 400, JSON.stringify(blank.body));
+  const missing = await post('/api/what-if', { ...base });
+  assert.equal(missing.status, 400, JSON.stringify(missing.body));
+  const wrongType = await post('/api/what-if', { ...base, category: 42 });
+  assert.equal(wrongType.status, 400, JSON.stringify(wrongType.body));
+  const tooLong = await post('/api/what-if', { ...base, category: 'x'.repeat(61) });
+  assert.equal(tooLong.status, 400, JSON.stringify(tooLong.body));
+  // 60 caracteres passa
+  const ok = await post('/api/what-if', { ...base, category: 'x'.repeat(60) });
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+});
+
+test('api: POST /api/what-if com categoria inexistente devolve 200 com savingCents=0', async () => {
+  const res = await post('/api/what-if', { month: '2026-10', category: 'Categoria Que Nao Existe', cutPct: 50 });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.equal(res.body.categorySpendCents, 0);
+  assert.equal(res.body.savingCents, 0);
+  assert.equal(res.body.projectedOutCents, res.body.currentOutCents);
+  assert.equal(res.body.categorySharePct, 0);
+});
+
+test('api: demo publica nao bloqueia POST /api/what-if (somente leitura)', async () => {
+  const reply = await demoCall('/api/what-if', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ month: '2026-10', category: 'Outros', cutPct: 50 }),
+  });
+  assert.equal(reply.status, 200, JSON.stringify(reply.body));
+  assert.equal(reply.body.cutPct, 50);
+});

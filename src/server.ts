@@ -57,6 +57,7 @@ import {
   previousPeriod,
   summary,
   transactions,
+  whatIf,
   type Period,
 } from './stats.ts';
 import { buildProofPdf, buildStatementCsv, buildStatementOfx, buildStatementPdf, type AskPayload, type StatementQueryOptions } from './export-pdf.ts';
@@ -230,7 +231,7 @@ function needsConsent(method: string | undefined, pathname: string): boolean {
 
 // POST tambem serve leitura (consulta e PDFs de prova); o resto que nao e GET
 // grava no banco. Na demo so os dados da propria sessao podem ser gravados.
-const READ_ONLY_POST = new Set(['/api/ask', '/api/export/proof', '/api/spec-check']);
+const READ_ONLY_POST = new Set(['/api/ask', '/api/export/proof', '/api/spec-check', '/api/what-if']);
 
 function isMutation(method: string | undefined, pathname: string): boolean {
   if (!method || method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return false;
@@ -758,6 +759,50 @@ export async function handler(req: IncomingMessage, res: ServerResponse): Promis
       const includeInternal = url.searchParams.get('includeInternal') === '1';
       const includeManual = url.searchParams.get('includeManual') === '1';
       return sendJson(res, 200, summary(db, periodFromQuery(url), planner.name, source && source !== 'all' ? source : undefined, account, includeInternal, invoiceMonthParam(url), includeManual, scope));
+    }
+
+    if (url.pathname === '/api/what-if' && req.method === 'POST') {
+      const body = await readJson(req);
+
+      const category = typeof body.category === 'string' ? body.category : '';
+      if (!category || category.trim().length === 0) throw new HttpError(400, 'categoria obrigatoria');
+      if (category.length > 60) throw new HttpError(400, 'categoria muito longa');
+
+      const cutPct = body.cutPct;
+      if (typeof cutPct !== 'number' || !Number.isFinite(cutPct) || cutPct <= 0 || cutPct > 100) {
+        throw new HttpError(400, 'cutPct deve ser numero com 0 < cutPct <= 100');
+      }
+
+      const month = typeof body.month === 'string' ? body.month : '';
+      const from = typeof body.from === 'string' ? body.from : '';
+      const to = typeof body.to === 'string' ? body.to : '';
+
+      let period: Period;
+      if (month && validMonth(month)) {
+        period = monthFromIso(month);
+      } else if (from || to) {
+        const target = new URL('http://localhost/');
+        if (from) target.searchParams.set('from', from);
+        if (to) target.searchParams.set('to', to);
+        period = periodFromQuery(target);
+      } else {
+        period = monthFromIso(currentMonth());
+      }
+
+      const source = typeof body.source === 'string' ? body.source : undefined;
+      const account = typeof body.account === 'string' && body.account ? body.account : undefined;
+      return sendJson(res, 200, whatIf(
+        db,
+        period,
+        { category, cutPct },
+        {
+          source: source && source !== 'all' ? source : undefined,
+          account,
+          includeInternal: body.includeInternal === true,
+          includeManual: body.includeManual === true,
+        },
+        scope,
+      ));
     }
 
     if (url.pathname === '/api/invoices' && req.method === 'GET') {

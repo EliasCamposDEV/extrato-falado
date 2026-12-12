@@ -533,3 +533,62 @@ export function budgetsForPeriod(db: Db, period: Period, source?: string, accoun
     return { category, limitCents, spentCents, pct, expectedPct, status };
   });
 }
+
+// ---- Simulacao "e se": cortar uma fatia de uma categoria, sem conta feita pelo modelo ----
+
+export interface WhatIfInput {
+  category: string;
+  /** percentual do gasto da categoria a cortar, 0 < cutPct <= 100 */
+  cutPct: number;
+}
+
+export interface WhatIfOptions {
+  source?: string;
+  account?: string;
+  includeInternal?: boolean;
+  includeManual?: boolean;
+}
+
+export interface WhatIfResult {
+  period: Period;
+  category: string;
+  cutPct: number;
+  categorySpendCents: number;
+  currentOutCents: number;
+  savingCents: number;
+  projectedOutCents: number;
+  categorySharePct: number;
+}
+
+/** Saida projetada apos economizar savingCents: nunca negativa; o corte nao passa do gasto. */
+export function projectedOut(currentOutCents: number, savingCents: number): number {
+  return Math.max(0, currentOutCents - savingCents);
+}
+
+/** Simulacao "e se": efeito de cortar `cutPct`% do gasto de uma categoria no periodo. */
+export function whatIf(db: Db, period: Period, input: WhatIfInput, options: WhatIfOptions = {}, scope: PrivacyScope = {}): WhatIfResult {
+  const totals = summary(
+    db,
+    period,
+    '',
+    options.source,
+    options.account,
+    options.includeInternal,
+    undefined,
+    options.includeManual,
+    scope,
+  );
+  const categorySpendCents = totals.categories.find((c) => c.label === input.category)?.totalCents ?? 0;
+  const currentOutCents = totals.outCents;
+  const savingCents = Math.round(categorySpendCents * input.cutPct / 100);
+  return {
+    period: { from: period.from, to: period.to },
+    category: input.category,
+    cutPct: input.cutPct,
+    categorySpendCents,
+    currentOutCents,
+    savingCents,
+    projectedOutCents: projectedOut(currentOutCents, savingCents),
+    categorySharePct: currentOutCents > 0 ? round1((categorySpendCents / currentOutCents) * 100) : 0,
+  };
+}

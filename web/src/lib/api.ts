@@ -13,6 +13,8 @@ import type {
   RecurringTemplate,
   Transaction,
   UpcomingResponse,
+  WhatIfInput,
+  WhatIfResponse,
 } from '../types.ts';
 
 /** Um mês ("2026-10") ou um período livre. */
@@ -176,6 +178,15 @@ export function setBudget(category: string, month: string, limitCents: number): 
 export function deleteBudget(category: string, month: string): Promise<{ ok: boolean }> {
   const params = new URLSearchParams({ category, month });
   return request(`/api/budgets?${params.toString()}`, { method: 'DELETE' });
+}
+
+/** Simulacao "e se": impacto de cortar um percentual de uma categoria, sem gravar nada. */
+export function getWhatIf(payload: WhatIfInput): Promise<WhatIfResponse> {
+  return request<WhatIfResponse>('/api/what-if', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
 }
 
 export function getUpcoming(month?: string, days?: number): Promise<UpcomingResponse> {

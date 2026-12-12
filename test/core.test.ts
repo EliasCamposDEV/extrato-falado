@@ -29,7 +29,7 @@ import { isValidIsoDate } from '../src/domain/dates.ts';
 import { unsafeDeployReason } from '../src/deploy.ts';
 import { guessAccount } from '../src/ingest/account.ts';
 import { invoiceMonthFromText, looksLikeCardStatement, normalizeInvoiceMonth, parseInstallment, stripInstallment } from '../src/domain/invoice.ts';
-import { anomalies, invoices, isAnomaly, median, summary, transactions as listStatement } from '../src/stats.ts';
+import { anomalies, invoices, isAnomaly, median, projectedOut, summary, transactions as listStatement, whatIf } from '../src/stats.ts';
 import { redactDescription, deleteExpiredSessionData, ensurePrivacyTables } from '../src/privacy.ts';
 import { createItem, ensureOpenFinanceTables, listItems } from '../src/openfinance/store.ts';
 import { createManualEntry, createRecurringTemplate, listManualEntries, listManualWithVirtual, manualSummary, manualTotalsAndCategories } from '../src/manual.ts';
@@ -1554,4 +1554,65 @@ test('anomalies: source/account filtram baseline e periodo; sessao isola dados',
   const mine = anomalies(sessionDb, period, {}, { sessionHash: 'minha' });
   assert.ok(mine.items.some((i) => i.id === 's-p'));
   assert.ok(!mine.items.some((i) => i.id === 'o-p'));
+});
+
+test('whatIf: savingCents, projectedOutCents, categorySharePct e cap em 0', () => {
+  const db = openDb(':memory:');
+  insertTransactions(db, [
+    { id: 'wif-1', account: 'principal', postedAt: '2026-10-05', amountCents: -101, description: 'Feira', merchant: 'Feira', category: 'Alimentacao', categorySource: 'rule', source: 'imported', fitid: null },
+    { id: 'wif-2', account: 'principal', postedAt: '2026-10-06', amountCents: -99, description: 'Aluguel', merchant: 'Aluguel', category: 'Moradia', categorySource: 'rule', source: 'imported', fitid: null },
+    { id: 'wif-3', account: 'principal', postedAt: '2026-10-07', amountCents: 30000, description: 'Salario', merchant: 'Salario', category: 'Renda', categorySource: 'rule', source: 'imported', fitid: null },
+  ]);
+  const period = { from: '2026-10-01', to: '2026-10-31' };
+
+  const res = whatIf(db, period, { category: 'Alimentacao', cutPct: 50 });
+  // categorySpendCents=101, currentOutCents=200, savingCents=Math.round(101*50/100)=51
+  assert.equal(res.categorySpendCents, 101);
+  assert.equal(res.currentOutCents, 200);
+  assert.equal(res.savingCents, Math.round(101 * 50 / 100));
+  assert.equal(res.savingCents, 51);
+  assert.equal(res.projectedOutCents, res.currentOutCents - res.savingCents);
+  assert.equal(res.projectedOutCents, 149);
+  assert.equal(res.categorySharePct, 50.5); // round1(101/200*100)
+  assert.equal(res.category, 'Alimentacao');
+  assert.equal(res.cutPct, 50);
+  assert.deepEqual(res.period, period);
+
+  // categoria inexistente: gasto 0, sem erro
+  const missing = whatIf(db, period, { category: 'Nao existe', cutPct: 50 });
+  assert.equal(missing.categorySpendCents, 0);
+  assert.equal(missing.savingCents, 0);
+  assert.equal(missing.projectedOutCents, missing.currentOutCents);
+  assert.equal(missing.categorySharePct, 0);
+
+  // periodo sem gastos: nada a dividir
+  const empty = whatIf(db, { from: '2026-11-01', to: '2026-11-30' }, { category: 'Alimentacao', cutPct: 50 });
+  assert.equal(empty.currentOutCents, 0);
+  assert.equal(empty.savingCents, 0);
+  assert.equal(empty.projectedOutCents, 0);
+  assert.equal(empty.categorySharePct, 0);
+});
+
+test('projectedOut: cap em 0 e nunca negativo', () => {
+  assert.equal(projectedOut(100, 30), 70);
+  assert.equal(projectedOut(100, 100), 0);
+  assert.equal(projectedOut(100, 150), 0); // corte nao pode passar do gasto
+  assert.equal(projectedOut(0, 50), 0);
+  assert.equal(projectedOut(100, 0), 100);
+});
+
+test('whatIf: arredondamento de savingCents e cutPct=100', () => {
+  const db = openDb(':memory:');
+  insertTransactions(db, [
+    { id: 'wif-round-1', account: 'principal', postedAt: '2026-10-03', amountCents: -103, description: 'X', merchant: 'X', category: 'Outros', categorySource: 'rule', source: 'imported', fitid: null },
+  ]);
+  const period = { from: '2026-10-01', to: '2026-10-31' };
+  const half = whatIf(db, period, { category: 'Outros', cutPct: 50 });
+  assert.equal(half.savingCents, Math.round(103 * 50 / 100)); // 52 (51.5 arredonda para cima)
+  assert.equal(half.savingCents, 52);
+
+  const full = whatIf(db, period, { category: 'Outros', cutPct: 100 });
+  assert.equal(full.savingCents, 103);
+  assert.equal(full.projectedOutCents, 0); // corte total zera o gasto da categoria
+  assert.equal(full.categorySharePct, 100);
 });

@@ -78,6 +78,31 @@ export interface BudgetItem {
   status: 'ok' | 'warn' | 'over';
 }
 
+/** Simulacao "e se": cortar cutPct% do gasto de uma categoria no periodo. */
+export interface WhatIfInput {
+  /** mes no formato aaaa-mm */
+  month?: string;
+  from?: string;
+  to?: string;
+  category: string;
+  cutPct: number;
+  source?: string;
+  account?: string;
+  includeInternal?: boolean;
+  includeManual?: boolean;
+}
+
+export interface WhatIfResponse {
+  period: { from: string; to: string };
+  category: string;
+  cutPct: number;
+  categorySpendCents: number;
+  currentOutCents: number;
+  savingCents: number;
+  projectedOutCents: number;
+  categorySharePct: number;
+}
+
 export interface UpcomingItem {
   date: string;
   description: string;

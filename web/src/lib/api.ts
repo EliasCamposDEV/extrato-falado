@@ -1,4 +1,5 @@
 import type {
+  AnomalyResponse,
   AskResponse,
   BudgetItem,
   ImportResult,
@@ -268,6 +269,16 @@ export function recategorize(id: string, category: string, applyAll: boolean): P
     body: JSON.stringify({ category, applyAll }),
   });
 }
+export function getAnomalies(period: Period, source?: string, account?: string, includeInternal?: boolean): Promise<AnomalyResponse> {
+  const params = new URLSearchParams();
+  setPeriod(params, period);
+  if (source && source !== 'all') params.set('source', source);
+  if (account) params.set('account', account);
+  if (includeInternal) params.set('includeInternal', '1');
+  const query = params.toString() ? `?${params.toString()}` : '';
+  return request<AnomalyResponse>(`/api/anomalies${query}`);
+}
+
 export function getTransactions(period: Period, limit: number, source?: string, account?: string, includeInternal?: boolean): Promise<{ month: string; items: Transaction[] }> {
   const params = new URLSearchParams({ limit: String(limit) });
   setPeriod(params, period);

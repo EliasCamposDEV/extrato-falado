@@ -29,7 +29,7 @@ import { isValidIsoDate } from '../src/domain/dates.ts';
 import { unsafeDeployReason } from '../src/deploy.ts';
 import { guessAccount } from '../src/ingest/account.ts';
 import { invoiceMonthFromText, looksLikeCardStatement, normalizeInvoiceMonth, parseInstallment, stripInstallment } from '../src/domain/invoice.ts';
-import { invoices, summary, transactions as listStatement } from '../src/stats.ts';
+import { anomalies, invoices, isAnomaly, median, summary, transactions as listStatement } from '../src/stats.ts';
 import { redactDescription, deleteExpiredSessionData, ensurePrivacyTables } from '../src/privacy.ts';
 import { createItem, ensureOpenFinanceTables, listItems } from '../src/openfinance/store.ts';
 import { createManualEntry, createRecurringTemplate, listManualEntries, listManualWithVirtual, manualSummary, manualTotalsAndCategories } from '../src/manual.ts';
@@ -1384,4 +1384,174 @@ test('filterTransactions filtra merchant/descricao, categoria e faixa em centavo
   assert.deepEqual(filterTransactions(items, { minCents: -6000, maxCents: -1000 }).map((i) => i.id), ['1', '3']);
   assert.deepEqual(filterTransactions(items, { minCents: -6000, maxCents: -5000 }).map((i) => i.id), ['3']);
   assert.deepEqual(filterTransactions(items, { text: 'ifood', category: 'Saúde' }), []);
+});
+
+test('median: pura, par e impar, lista vazia, nao muta a entrada', () => {
+  assert.equal(median([]), 0);
+  assert.equal(median([300]), 300);
+  assert.equal(median([100, 500, 300]), 300);
+  assert.equal(median([900, 100, 500, 300]), 400); // media dos dois centrais
+  assert.equal(median([1, 1, 100, 1, 1]), 1);
+  const values = [3, 1, 2];
+  median(values);
+  assert.deepEqual(values, [3, 1, 2]);
+});
+
+test('isAnomaly: limiares estritos (multiplo 2.5x e piso R$ 200)', () => {
+  assert.equal(isAnomaly(25000, 10000), false); // > estrito: 25000 nao passa 25000
+  assert.equal(isAnomaly(25001, 10000), true);
+  assert.equal(isAnomaly(19999, 1000), false); // piso absoluto de R$ 200
+  assert.equal(isAnomaly(20000, 8000), false); // 20000 nao passa 20000
+  assert.equal(isAnomaly(20001, 8000), true);
+  assert.equal(isAnomaly(20000, 8001), false);
+  assert.equal(isAnomaly(19999, 0), false);
+});
+
+test('anomalies: mediana dos 6 meses anteriores por categoria, minimo 5, limiares, exclusoes', () => {
+  const db = openDb(':memory:');
+  const cat = 'Alimentação';
+  const histBase = {
+    account: 'principal',
+    description: 'HISTORICO',
+    merchant: 'Merchant',
+    categorySource: 'rule' as const,
+    source: 'sample' as const,
+  };
+  const rows = [];
+  // 5 lançamentos historicos na categoria nos 6 meses anteriores: mediana R$ 50
+  for (let i = 0; i < 5; i += 1) {
+    rows.push({ ...histBase, id: `hist-${i}`, postedAt: `2026-09-0${i + 1}`, amountCents: -5000, category: cat });
+  }
+  // categoria com so 4 lancamentos historicos nao e avaliada
+  for (let i = 0; i < 4; i += 1) {
+    rows.push({ ...histBase, id: `pouca-${i}`, postedAt: `2026-09-1${i}`, amountCents: -5000, category: 'Compras' });
+  }
+  // anomalia: R$ 1.000 numa categoria de mediana R$ 50, ratio 20x
+  rows.push({ ...histBase, id: 'anomaly', postedAt: '2026-10-15', amountCents: -100000, category: cat, merchant: 'Restaurante Caro', description: 'JANTAR CARO', account: 'nubank' });
+  // saida normal abaixo do limite
+  rows.push({ ...histBase, id: 'normal', postedAt: '2026-10-16', amountCents: -4500, category: cat });
+  // valor pequeno nao sinaliza mesmo acima do multiplo
+  rows.push({ ...histBase, id: 'pequeno', postedAt: '2026-10-17', amountCents: -9999, category: cat });
+  // transferencia interna nao conta
+  rows.push({ ...histBase, id: 'interno', postedAt: '2026-10-18', amountCents: -100000, category: cat, isInternalTransfer: true });
+  // estorno nao conta
+  rows.push({ ...histBase, id: 'estorno', postedAt: '2026-10-19', amountCents: -100000, category: cat, isRefund: true });
+  // receita nao conta
+  rows.push({ ...histBase, id: 'receita', postedAt: '2026-10-20', amountCents: 100000, category: cat });
+  // categoria sem baseline suficiente, mesmo com valor alto
+  rows.push({ ...histBase, id: 'sem-baseline', postedAt: '2026-10-21', amountCents: -100000, category: 'Compras' });
+  // historico de transferencia interna nao forma baseline
+  rows.push({ ...histBase, id: 'hist-interno', postedAt: '2026-09-20', amountCents: -5000, category: 'Lazer', isInternalTransfer: true });
+  rows.push({ ...histBase, id: 'anomaly-lazer', postedAt: '2026-10-21', amountCents: -100000, category: 'Lazer' });
+  insertTransactions(db, rows);
+
+  const result = anomalies(db, { from: '2026-10-01', to: '2026-10-31' });
+  assert.deepEqual(result.period, { from: '2026-10-01', to: '2026-10-31' });
+  const flagged = result.items.find((i) => i.id === 'anomaly');
+  assert.ok(flagged, JSON.stringify(result.items));
+  assert.equal(flagged.amountCents, 100000);
+  assert.equal(flagged.medianCents, 5000);
+  assert.equal(flagged.ratio, 20);
+  assert.equal(flagged.merchant, 'Restaurante Caro');
+  assert.equal(flagged.description, 'JANTAR CARO');
+  assert.equal(flagged.category, cat);
+  assert.equal(flagged.account, 'nubank');
+  assert.equal(flagged.postedAt, '2026-10-15');
+  // exclusoes e categorias nao avaliadas
+  for (const id of ['normal', 'pequeno', 'interno', 'estorno', 'receita', 'sem-baseline', 'anomaly-lazer']) {
+    assert.ok(!result.items.some((i) => i.id === id), id);
+  }
+  // avaliadas: categorias do periodo com >=5 historicos (Alimentacao; Compras tem periodo mas pouco historico; Lazer...)
+  assert.ok(result.evaluatedCategories >= 1);
+  // ordenado por ratio desc
+  const ratios = result.items.map((i) => i.ratio);
+  assert.deepEqual(ratios, [...ratios].sort((a, b) => b - a));
+});
+
+test('anomalies: janela exata de 6 meses anteriores a period.from', () => {
+  const period = { from: '2026-10-01', to: '2026-10-31' };
+  const base = { account: 'principal', description: 'X', merchant: 'X', categorySource: 'rule' as const, source: 'sample' as const };
+  const anomaly = { postedAt: '2026-10-15', amountCents: -100000 };
+
+  // limite inferior inclusivo: 5 entradas em 2026-04-01 (= date(from,'-6 months'))
+  const inside = openDb(':memory:');
+  for (let i = 0; i < 5; i += 1) insertTransactions(inside, [{ ...base, id: `i-h${i}`, category: 'C', postedAt: '2026-04-01', amountCents: -5000 }]);
+  insertTransactions(inside, [{ ...base, id: 'i-p', category: 'C', ...anomaly }]);
+  assert.ok(anomalies(inside, period).items.some((i) => i.id === 'i-p'), 'limite inferior inclusivo');
+
+  // um dia antes do limite inferior nao entra no baseline
+  const before = openDb(':memory:');
+  for (let i = 0; i < 4; i += 1) insertTransactions(before, [{ ...base, id: `b-h${i}`, category: 'C', postedAt: '2026-04-01', amountCents: -5000 }]);
+  insertTransactions(before, [{ ...base, id: 'b-x', category: 'C', postedAt: '2026-03-31', amountCents: -5000 }, { ...base, id: 'b-p', category: 'C', ...anomaly }]);
+  assert.ok(!anomalies(before, period).items.some((i) => i.id === 'b-p'), 'antes da janela nao conta');
+
+  // limite superior inclusivo: period.from - 1 dia (2026-09-30)
+  const end = openDb(':memory:');
+  for (let i = 0; i < 5; i += 1) insertTransactions(end, [{ ...base, id: `e-h${i}`, category: 'C', postedAt: '2026-09-30', amountCents: -5000 }]);
+  insertTransactions(end, [{ ...base, id: 'e-p', category: 'C', ...anomaly }]);
+  assert.ok(anomalies(end, period).items.some((i) => i.id === 'e-p'), 'limite superior inclusivo');
+
+  // period.from em diante nao forma baseline
+  const atStart = openDb(':memory:');
+  for (let i = 0; i < 4; i += 1) insertTransactions(atStart, [{ ...base, id: `s-h${i}`, category: 'C', postedAt: '2026-09-30', amountCents: -5000 }]);
+  insertTransactions(atStart, [{ ...base, id: 's-x', category: 'C', postedAt: period.from, amountCents: -5000 }, { ...base, id: 's-p', category: 'C', ...anomaly }]);
+  assert.ok(!anomalies(atStart, period).items.some((i) => i.id === 's-p'), 'period.from nao conta no baseline');
+});
+
+test('anomalies: round(amount/median,1), ordenacao por ratio desc, limit, filtros de source/conta e escopo de sessao', () => {
+  const db = openDb(':memory:');
+  const base = { account: 'principal', description: 'X', merchant: 'X', categorySource: 'rule' as const, source: 'sample' as const };
+  const period = { from: '2026-10-01', to: '2026-10-31' };
+
+  // categoria A: mediana 7500, periodo 20000 -> ratio 2.7 (real 2.66 arredondado 2.7)
+  for (let i = 0; i < 5; i += 1) insertTransactions(db, [{ ...base, id: `a-h${i}`, category: 'A', postedAt: `2026-09-0${i + 1}`, amountCents: -7500 }]);
+  // categoria B: mediana 5000, periodo 50000 -> ratio 10
+  for (let i = 0; i < 5; i += 1) insertTransactions(db, [{ ...base, id: `b-h${i}`, category: 'B', postedAt: `2026-09-0${i + 1}`, amountCents: -5000 }]);
+  insertTransactions(db, [
+    { ...base, id: 'a-p', category: 'A', postedAt: '2026-10-10', amountCents: -20000 },
+    { ...base, id: 'b-p', category: 'B', postedAt: '2026-10-10', amountCents: -50000 },
+  ]);
+  const result = anomalies(db, period, { limit: 1 });
+  assert.equal(result.items.length, 1); // limit
+  assert.equal(result.items[0]!.id, 'b-p'); // ratio desc
+  assert.equal(result.evaluatedCategories, 2); // avaliadas independente do corte
+
+  // ratio arredondado a uma casa
+  const result2 = anomalies(db, period);
+  const a = result2.items.find((i) => i.id === 'a-p');
+  assert.ok(a);
+  assert.equal(a.ratio, 2.7);
+  assert.equal(a.medianCents, 7500);
+});
+
+test('anomalies: source/account filtram baseline e periodo; sessao isola dados', () => {
+  const db = openDb(':memory:');
+  const base = { account: 'principal', description: 'X', merchant: 'X', categorySource: 'rule' as const, source: 'sample' as const, category: 'Alimentação' };
+  const period = { from: '2026-10-01', to: '2026-10-31' };
+  // baseline + periodo na conta errada
+  for (let i = 0; i < 5; i += 1) insertTransactions(db, [{ ...base, id: `wa-h${i}`, account: 'nubank', postedAt: `2026-09-0${i + 1}`, amountCents: -5000 }]);
+  insertTransactions(db, [{ ...base, id: 'wa-p', account: 'nubank', postedAt: '2026-10-10', amountCents: -100000 }]);
+  // baseline + periodo na conta certa
+  for (let i = 0; i < 5; i += 1) insertTransactions(db, [{ ...base, id: `a-h${i}`, postedAt: `2026-09-0${i + 1}`, amountCents: -5000 }]);
+  insertTransactions(db, [{ ...base, id: 'a-p', postedAt: '2026-10-10', amountCents: -100000 }]);
+
+  const accountFiltered = anomalies(db, period, { account: 'principal' });
+  assert.ok(accountFiltered.items.some((i) => i.id === 'a-p'));
+  assert.ok(!accountFiltered.items.some((i) => i.id === 'wa-p'));
+
+  // source: baseline e periodo sao 'sample'; source=imported nao encontra nada
+  assert.deepEqual(anomalies(db, period, { source: 'imported' }).items, []);
+  assert.ok(anomalies(db, period, { source: 'sample' }).items.length > 0);
+
+  // sessao: dados de outra sessao nao entram; os da propria sessao entram
+  const sessionDb = openDb(':memory:');
+  const sessionBase = { ...base, category: 'Alimentação' };
+  for (let i = 0; i < 5; i += 1) insertTransactions(sessionDb, [{ ...sessionBase, id: `s-h${i}`, postedAt: `2026-09-0${i + 1}`, amountCents: -5000 }], { sessionHash: 'minha' });
+  insertTransactions(sessionDb, [{ ...sessionBase, id: 's-p', postedAt: '2026-10-10', amountCents: -100000 }], { sessionHash: 'minha' });
+  for (let i = 0; i < 5; i += 1) insertTransactions(sessionDb, [{ ...sessionBase, id: `o-h${i}`, postedAt: `2026-09-1${i}`, amountCents: -5000 }], { sessionHash: 'outra' });
+  insertTransactions(sessionDb, [{ ...sessionBase, id: 'o-p', postedAt: '2026-10-11', amountCents: -100000 }], { sessionHash: 'outra' });
+
+  const mine = anomalies(sessionDb, period, {}, { sessionHash: 'minha' });
+  assert.ok(mine.items.some((i) => i.id === 's-p'));
+  assert.ok(!mine.items.some((i) => i.id === 'o-p'));
 });

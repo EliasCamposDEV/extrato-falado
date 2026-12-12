@@ -1686,3 +1686,61 @@ test('open finance: id de conexao inexistente responde 404', async () => {
   const malformed = await ofPost('/api/openfinance/items/%E0%A4%A/sync', {});
   assert.equal(malformed.status, 400);
 });
+
+test('api: /api/anomalies sinaliza gasto fora do padrao no periodo, com formato esperado', async () => {
+  const { insertTransactions, openDb } = await import('../src/db.ts');
+  const inject = openDb(join(dataDir, 'api-test.db'));
+  const category = 'AnomaliaTeste';
+  const base = { account: 'principal', description: 'X', merchant: 'X', categorySource: 'rule' as const, source: 'sample' as const, category };
+  const rows = [];
+  for (let i = 0; i < 5; i += 1) {
+    rows.push({ ...base, id: `api-anom-h${i}`, postedAt: `2026-09-0${i + 1}`, amountCents: -5000 });
+  }
+  rows.push({ ...base, id: 'api-anom-p', postedAt: '2026-10-15', amountCents: -100000, merchant: 'Restaurante Caro', description: 'JANTAR CARO' });
+  insertTransactions(inject, rows);
+  inject.close();
+
+  const { status, body } = await call('/api/anomalies?month=2026-10&source=sample');
+  assert.equal(status, 200);
+  assert.equal(body.month, '2026-10');
+  assert.equal(body.from, '2026-10-01');
+  assert.equal(body.to, '2026-10-31');
+  assert.ok(Array.isArray(body.items));
+  assert.equal(typeof body.evaluatedCategories, 'number');
+  assert.ok(body.evaluatedCategories >= 1);
+
+  const item = body.items.find((i: any) => i.id === 'api-anom-p');
+  assert.ok(item, JSON.stringify(body.items.slice(0, 5)));
+  assert.deepEqual(Object.keys(item).sort(), [
+    'account', 'amountCents', 'category', 'description', 'id', 'medianCents', 'merchant', 'postedAt', 'ratio',
+  ]);
+  assert.equal(item.postedAt, '2026-10-15');
+  assert.equal(item.merchant, 'Restaurante Caro');
+  assert.equal(item.description, 'JANTAR CARO');
+  assert.equal(item.category, category);
+  assert.equal(item.account, 'principal');
+  assert.equal(item.amountCents, 100000);
+  assert.equal(item.medianCents, 5000);
+  assert.equal(item.ratio, 20);
+  // ordenado por ratio desc, limitado a 50
+  const ratios = body.items.map((i: any) => i.ratio);
+  assert.deepEqual(ratios, [...ratios].sort((a: number, b: number) => b - a));
+  assert.ok(body.items.length <= 50);
+});
+
+test('api: /api/anomalies sem anomalia devolve items vazio', async () => {
+  const { status, body } = await call('/api/anomalies?month=2026-10&source=sample&account=conta-sem-lancamentos');
+  assert.equal(status, 200);
+  assert.deepEqual(body.items, []);
+  assert.equal(body.evaluatedCategories, 0);
+});
+
+test('api: /api/anomalies aceita periodo livre, source/account e includeInternal', async () => {
+  const range = await call('/api/anomalies?from=2026-10-01&to=2026-10-15&source=sample&account=principal&includeInternal=1');
+  assert.equal(range.status, 200);
+  assert.equal(range.body.from, '2026-10-01');
+  assert.equal(range.body.to, '2026-10-15');
+  assert.ok(Array.isArray(range.body.items));
+  const badMonth = await call('/api/anomalies?month=2026-13');
+  assert.equal(badMonth.status, 400);
+});

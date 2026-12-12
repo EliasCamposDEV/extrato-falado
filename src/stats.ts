@@ -321,6 +321,160 @@ export function invoices(db: Db, source?: string, account?: string, scope: Priva
   }));
 }
 
+/** Gasto atipico: lancamento muito acima da mediana historica da categoria. */
+export interface AnomalyItem {
+  id: string;
+  postedAt: string;
+  merchant: string;
+  description: string;
+  category: string;
+  account: string;
+  amountCents: number;
+  medianCents: number;
+  ratio: number;
+}
+
+export interface AnomalyOptions {
+  source?: string;
+  account?: string;
+  /** Aceito por simetria; saidas internas nunca entram na analise. */
+  includeInternal?: boolean;
+  limit?: number;
+}
+
+export interface AnomalyResult {
+  items: AnomalyItem[];
+  evaluatedCategories: number;
+  period: Period;
+}
+
+/** Janela de baseline: os 6 meses anteriores a period.from. */
+export const ANOMALY_HISTORY_MONTHS = 6;
+/** Minimo de lancamentos historicos na categoria para avaliar. */
+export const ANOMALY_MIN_HISTORY = 5;
+/** Gasto sinalizado quando passa deste multiplo da mediana... */
+export const ANOMALY_RATIO = 2.5;
+/** ...e deste valor minimo em centavos (R$ 200). */
+export const ANOMALY_MIN_CENTS = 20000;
+export const ANOMALY_LIMIT = 50;
+
+/** Mediana pura: media dos dois centrais em listas pares; lista vazia devolve 0. */
+export function median(values: number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  if (sorted.length % 2 === 1) return sorted[mid]!;
+  return (sorted[mid - 1]! + sorted[mid]!) / 2;
+}
+
+/** round(valor, 1): uma casa decimal. */
+function round1(value: number): number {
+  return Math.round(value * 10) / 10;
+}
+
+/** Regra pura de anomalia, testavel sem banco. */
+export function isAnomaly(amountCents: number, medianCents: number): boolean {
+  const amount = Math.abs(amountCents);
+  return amount > ANOMALY_RATIO * medianCents && amount >= ANOMALY_MIN_CENTS;
+}
+
+/**
+ * Gastos fora do padrao por categoria: saidas reais do periodo acima de
+ * ANOMALY_RATIO vezes a mediana historica da categoria, com piso absoluto.
+ */
+export function anomalies(db: Db, period: Period, options: AnomalyOptions = {}, scope: PrivacyScope = {}): AnomalyResult {
+  const source = options.source && options.source !== 'all' ? options.source : undefined;
+  const account = options.account || undefined;
+  const limit = Math.max(1, Math.floor(options.limit ?? ANOMALY_LIMIT));
+  const resultPeriod = { from: period.from, to: period.to };
+
+  // saidas reais do periodo: sem transferencias internas, sem estornos
+  const periodQuery = scopeWhere(
+    period,
+    { source, account, includeInternal: false },
+    ['amount_cents < 0', 'is_refund = 0'],
+    scope,
+  );
+  const periodRows = db
+    .prepare(
+      `SELECT id, posted_at, description, merchant, category, amount_cents, account
+       FROM transactions WHERE ${periodQuery.where}
+       ORDER BY posted_at, id`,
+    )
+    .all(...periodQuery.params) as {
+      id: string;
+      posted_at: string;
+      description: string;
+      merchant: string;
+      category: string;
+      amount_cents: number;
+      account: string;
+    }[];
+
+  if (periodRows.length === 0) return { items: [], evaluatedCategories: 0, period: resultPeriod };
+
+  // baseline: mediana de ABS(amount_cents) nos 6 meses anteriores a period.from
+  const session = sessionFilter(scope);
+  const historyClauses = [
+    `posted_at >= date(?, '-${ANOMALY_HISTORY_MONTHS} months')`,
+    'posted_at < ?',
+    'amount_cents < 0',
+    'is_internal_transfer = 0',
+    'is_refund = 0',
+    session.sql,
+  ];
+  const historyParams: (string | number)[] = [period.from, period.from, ...session.params];
+  if (source) { historyClauses.push('source = ?'); historyParams.push(source); }
+  if (account) { historyClauses.push('account = ?'); historyParams.push(account); }
+  const historyRows = db
+    .prepare(`SELECT category, ABS(amount_cents) AS value FROM transactions WHERE ${historyClauses.join(' AND ')}`)
+    .all(...historyParams) as { category: string; value: number }[];
+
+  const historyByCategory = new Map<string, number[]>();
+  for (const row of historyRows) {
+    const category = String(row.category);
+    const list = historyByCategory.get(category) ?? [];
+    list.push(Number(row.value));
+    historyByCategory.set(category, list);
+  }
+
+  const periodByCategory = new Map<string, typeof periodRows>();
+  for (const row of periodRows) {
+    const category = String(row.category);
+    const list = periodByCategory.get(category) ?? [];
+    list.push(row);
+    periodByCategory.set(category, list);
+  }
+
+  const items: AnomalyItem[] = [];
+  let evaluatedCategories = 0;
+  for (const [category, rows] of periodByCategory) {
+    const values = historyByCategory.get(category) ?? [];
+    if (values.length < ANOMALY_MIN_HISTORY) continue;
+    evaluatedCategories += 1;
+    const medianCents = median(values);
+    if (medianCents <= 0) continue;
+    for (const row of rows) {
+      const amountCents = Math.abs(Number(row.amount_cents));
+      if (!isAnomaly(amountCents, medianCents)) continue;
+      items.push({
+        id: String(row.id),
+        postedAt: String(row.posted_at),
+        merchant: String(row.merchant),
+        description: String(row.description),
+        category,
+        account: String(row.account),
+        amountCents,
+        medianCents,
+        ratio: round1(amountCents / medianCents),
+      });
+    }
+  }
+
+  items.sort((a, b) => b.ratio - a.ratio);
+  return { items: items.slice(0, limit), evaluatedCategories, period: resultPeriod };
+}
+
 export interface StatementRow {
   posted_at: string;
   account: string;

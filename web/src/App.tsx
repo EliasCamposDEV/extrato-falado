@@ -9,6 +9,7 @@ import { ManualEntries } from './components/ManualEntries.tsx';
 import { OpenFinance } from './components/OpenFinance.tsx';
 import { Dashboard } from './components/Dashboard.tsx';
 import { ConsentBanner } from './components/ConsentBanner.tsx';
+import { WhatIf } from './components/WhatIf.tsx';
 import {
   acceptConsent,
   ask,
@@ -1041,6 +1042,17 @@ export default function App() {
                 </div>
               )}
             </section>
+
+            {summary ? (
+              <WhatIf
+                month={month}
+                range={range}
+                source={source}
+                account={account || undefined}
+                includeInternal={includeInternal}
+                categories={(summary.categories ?? []).map((c) => c.label)}
+              />
+            ) : null}
 
             {upcoming.length > 0 ? (
               <section className="compare upcoming" aria-label="Próximas cobranças">

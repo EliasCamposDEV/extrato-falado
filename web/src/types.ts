@@ -7,6 +7,39 @@ export interface SavedQuestion {
   createdAt: string;
 }
 
+export interface DigestWeek {
+  from: string;
+  to: string;
+  outCents: number;
+  inCents: number;
+}
+
+export interface DigestTopCategory {
+  category: string;
+  amountCents: number;
+  sharePct: number;
+}
+
+export interface DigestBiggestExpense {
+  date: string;
+  merchant: string;
+  category: string;
+  amountCents: number;
+}
+
+export interface DigestResponse {
+  period: { from: string; to: string };
+  previous: { from: string; to: string; outCents: number };
+  outCents: number;
+  inCents: number;
+  netCents: number;
+  count: number;
+  deltaOutPct: number | null;
+  weeks: DigestWeek[];
+  topCategories: DigestTopCategory[];
+  biggestExpense: DigestBiggestExpense | null;
+}
+
 export type Intent = 'sum' | 'count' | 'average' | 'breakdown' | 'list';
 export type Direction = 'in' | 'out' | 'any';
 export type GroupBy = 'category' | 'merchant' | 'month' | 'day';

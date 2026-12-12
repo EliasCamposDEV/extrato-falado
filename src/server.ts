@@ -53,6 +53,7 @@ import {
   anomalies,
   budgetsForPeriod,
   comparePeriods,
+  digest,
   invoices,
   previousPeriod,
   summary,
@@ -828,6 +829,20 @@ export async function handler(req: IncomingMessage, res: ServerResponse): Promis
       const includeInternal = url.searchParams.get('includeInternal') === '1';
       const includeManual = url.searchParams.get('includeManual') === '1';
       return sendJson(res, 200, comparePeriods(db, period, previous, source && source !== 'all' ? source : undefined, account, includeInternal, includeManual, scope));
+    }
+
+    if (url.pathname === '/api/digest' && req.method === 'GET') {
+      const period = monthOrPeriodFromQuery(url);
+      const source = url.searchParams.get('source') ?? undefined;
+      const account = url.searchParams.get('account') ?? undefined;
+      const includeInternal = url.searchParams.get('includeInternal') === '1';
+      const includeManual = url.searchParams.get('includeManual') === '1';
+      return sendJson(res, 200, digest(db, period, {
+        source: source && source !== 'all' ? source : undefined,
+        account: account ?? undefined,
+        includeInternal,
+        includeManual,
+      }, scope));
     }
 
     if (url.pathname === '/api/budgets' && req.method === 'GET') {

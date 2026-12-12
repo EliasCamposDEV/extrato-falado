@@ -592,3 +592,119 @@ export function whatIf(db: Db, period: Period, input: WhatIfInput, options: What
     categorySharePct: currentOutCents > 0 ? round1((categorySpendCents / currentOutCents) * 100) : 0,
   };
 }
+
+export interface DigestWeek {
+  from: string;
+  to: string;
+  outCents: number;
+  inCents: number;
+}
+
+export interface DigestTopCategory {
+  category: string;
+  amountCents: number;
+  sharePct: number;
+}
+
+export interface DigestBiggestExpense {
+  date: string;
+  merchant: string;
+  category: string;
+  amountCents: number;
+}
+
+export interface DigestResult {
+  period: Period;
+  previous: { from: string; to: string; outCents: number };
+  outCents: number;
+  inCents: number;
+  netCents: number;
+  count: number;
+  deltaOutPct: number | null;
+  weeks: DigestWeek[];
+  topCategories: DigestTopCategory[];
+  biggestExpense: DigestBiggestExpense | null;
+}
+
+const DIGEST_TOP_CATEGORIES = 3;
+const DIGEST_WEEK_DAYS = 7;
+
+/**
+ * Resumo do periodo: totais, comparacao com o periodo anterior de mesmo
+ * tamanho, quebra por semanas, maiores categorias e o maior gasto. Tudo
+ * deterministico; os numeros vem do SQLite, nenhum modelo soma nada.
+ */
+export function digest(db: Db, period: Period, options: WhatIfOptions = {}, scope: PrivacyScope = {}): DigestResult {
+  const source = options.source && options.source !== 'all' ? options.source : undefined;
+  const account = options.account || undefined;
+  const includeInternal = options.includeInternal;
+  const includeManual = options.includeManual;
+  const runSummary = (p: Period) =>
+    summary(db, p, '', source, account, includeInternal, undefined, includeManual, scope);
+
+  const current = runSummary(period);
+
+  const previousPeriodRange = previousPeriod(period);
+  const previous = runSummary(previousPeriodRange);
+  const deltaOutPct = previous.outCents > 0
+    ? round1(((current.outCents - previous.outCents) / previous.outCents) * 100)
+    : null;
+
+  // quebra em semanas de 7 dias dentro do periodo (a ultima pode ser parcial)
+  const weeks: DigestWeek[] = [];
+  let weekStart = period.from;
+  while (weekStart <= period.to) {
+    let weekEnd = addDays(weekStart, DIGEST_WEEK_DAYS - 1);
+    if (weekEnd > period.to) weekEnd = period.to;
+    const week = runSummary({ from: weekStart, to: weekEnd });
+    weeks.push({ from: weekStart, to: weekEnd, outCents: week.outCents, inCents: week.inCents });
+    weekStart = addDays(weekEnd, 1);
+  }
+
+  const topCategories = current.categories.slice(0, DIGEST_TOP_CATEGORIES).map((c) => ({
+    category: c.label,
+    amountCents: c.totalCents,
+    sharePct: current.outCents > 0 ? round1((c.totalCents / current.outCents) * 100) : 0,
+  }));
+
+  const biggestQuery = scopeWhere(
+    period,
+    { source, account, includeInternal: false },
+    ['amount_cents < 0', 'is_refund = 0'],
+    scope,
+  );
+  const biggestRow = db
+    .prepare(
+      `SELECT posted_at, description, merchant, category, amount_cents
+       FROM transactions WHERE ${biggestQuery.where}
+       ORDER BY ABS(amount_cents) DESC, posted_at DESC LIMIT 1`,
+    )
+    .get(...biggestQuery.params) as {
+      posted_at: string;
+      description: string;
+      merchant: string;
+      category: string;
+      amount_cents: number;
+    } | undefined;
+  const biggestExpense: DigestBiggestExpense | null = biggestRow
+    ? {
+        date: biggestRow.posted_at,
+        merchant: biggestRow.merchant || biggestRow.description || '',
+        category: biggestRow.category,
+        amountCents: Math.abs(Number(biggestRow.amount_cents)),
+      }
+    : null;
+
+  return {
+    period: { from: period.from, to: period.to },
+    previous: { from: previousPeriodRange.from, to: previousPeriodRange.to, outCents: previous.outCents },
+    outCents: current.outCents,
+    inCents: current.inCents,
+    netCents: current.inCents - current.outCents,
+    count: current.count,
+    deltaOutPct,
+    weeks,
+    topCategories,
+    biggestExpense,
+  };
+}

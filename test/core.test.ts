@@ -29,7 +29,7 @@ import { isValidIsoDate } from '../src/domain/dates.ts';
 import { unsafeDeployReason } from '../src/deploy.ts';
 import { guessAccount } from '../src/ingest/account.ts';
 import { invoiceMonthFromText, looksLikeCardStatement, normalizeInvoiceMonth, parseInstallment, stripInstallment } from '../src/domain/invoice.ts';
-import { anomalies, invoices, isAnomaly, median, projectedOut, summary, transactions as listStatement, whatIf } from '../src/stats.ts';
+import { anomalies, digest, invoices, isAnomaly, median, projectedOut, summary, transactions as listStatement, whatIf } from '../src/stats.ts';
 import { redactDescription, deleteExpiredSessionData, ensurePrivacyTables } from '../src/privacy.ts';
 import { createItem, ensureOpenFinanceTables, listItems } from '../src/openfinance/store.ts';
 import { createManualEntry, createRecurringTemplate, listManualEntries, listManualWithVirtual, manualSummary, manualTotalsAndCategories } from '../src/manual.ts';
@@ -1719,4 +1719,49 @@ test('perguntas salvas: escopo por sessao; sem sessao trata como global', () => 
   // global removivel sem sessao
   assert.equal(deleteSavedQuestion(db, globalDup.id, a), false);
   assert.equal(deleteSavedQuestion(db, globalDup.id), true);
+});
+
+// ---- Resumo do periodo (digest) ----
+
+test('digest: totais, comparacao com periodo anterior, semanas e top categorias', () => {
+  const db = seed();
+  const result = digest(db, { from: '2026-10-01', to: '2026-10-31' });
+
+  assert.deepEqual(result.period, { from: '2026-10-01', to: '2026-10-31' });
+  assert.ok(result.outCents > 0);
+  assert.equal(result.netCents, result.inCents - result.outCents);
+  assert.ok(result.count > 0);
+  assert.equal(typeof result.deltaOutPct === 'number' || result.deltaOutPct === null, true);
+
+  // periodo anterior de mesmo tamanho (31 dias) termina no dia anterior ao inicio
+  assert.equal(result.previous.to, '2026-09-30');
+  assert.equal(result.previous.from, '2026-08-31');
+
+  // semanas cobrem o periodo inteiro, sem sobreposicao, e somam o total de saidas
+  assert.equal(result.weeks.length, 5);
+  assert.equal(result.weeks[0]!.from, '2026-10-01');
+  assert.equal(result.weeks[result.weeks.length - 1]!.to, '2026-10-31');
+  const totalWeeksOut = result.weeks.reduce((s, w) => s + w.outCents, 0);
+  assert.equal(totalWeeksOut, result.outCents);
+
+  assert.ok(result.topCategories.length > 0 && result.topCategories.length <= 3);
+  assert.ok(result.topCategories[0]!.sharePct > 0);
+  if (result.biggestExpense) {
+    assert.ok(result.biggestExpense.amountCents > 0);
+    assert.ok(result.biggestExpense.date >= '2026-10-01' && result.biggestExpense.date <= '2026-10-31');
+  }
+});
+
+test('digest: periodo vazio nao quebra e nao tem comparacao', () => {
+  const db = openDb(':memory:');
+  const result = digest(db, { from: '2026-10-01', to: '2026-10-31' });
+  assert.equal(result.outCents, 0);
+  assert.equal(result.inCents, 0);
+  assert.equal(result.netCents, 0);
+  assert.equal(result.count, 0);
+  assert.equal(result.deltaOutPct, null);
+  assert.deepEqual(result.topCategories, []);
+  assert.equal(result.biggestExpense, null);
+  assert.equal(result.weeks.length, 5);
+  assert.ok(result.weeks.every((w) => w.outCents === 0 && w.inCents === 0));
 });

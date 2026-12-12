@@ -1968,3 +1968,26 @@ test('api: demo publica bloqueia perguntas salvas (POST e DELETE); GET continua'
   assert.equal(list.status, 200, JSON.stringify(list.body));
   assert.ok(Array.isArray(list.body.items));
 });
+
+// --- Resumo do periodo (digest) ---
+
+test('api: digest devolve resumo do periodo com semanas e top categorias', async () => {
+  const r = await call('/api/digest?month=2026-10&source=sample');
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(r.body.period, { from: '2026-10-01', to: '2026-10-31' });
+  assert.equal(typeof r.body.outCents, 'number');
+  assert.equal(typeof r.body.inCents, 'number');
+  assert.equal(r.body.netCents, r.body.inCents - r.body.outCents);
+  assert.equal(typeof r.body.count, 'number');
+  assert.ok(Array.isArray(r.body.weeks) && r.body.weeks.length >= 1);
+  const totalWeeksOut = r.body.weeks.reduce((s: number, w: any) => s + w.outCents, 0);
+  assert.equal(totalWeeksOut, r.body.outCents);
+  assert.ok(Array.isArray(r.body.topCategories));
+  assert.ok(r.body.topCategories.length <= 3);
+  assert.ok('deltaOutPct' in r.body);
+});
+
+test('api: digest valida mes invalido', async () => {
+  const r = await call('/api/digest?month=2026-13');
+  assert.equal(r.status, 400);
+});

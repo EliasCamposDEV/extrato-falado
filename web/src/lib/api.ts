@@ -12,6 +12,7 @@ import type {
   Range,
   RecurringTemplate,
   SavedQuestion,
+  DigestResponse,
   Transaction,
   UpcomingResponse,
   WhatIfInput,
@@ -317,6 +318,18 @@ export function getAnomalies(period: Period, source?: string, account?: string, 
   if (includeInternal) params.set('includeInternal', '1');
   const query = params.toString() ? `?${params.toString()}` : '';
   return request<AnomalyResponse>(`/api/anomalies${query}`);
+}
+
+/** Resumo do periodo: totais, comparacao com periodo anterior, semanas, top categorias e maior gasto. */
+export function getDigest(period: Period, source?: string, account?: string, includeInternal?: boolean, includeManual?: boolean): Promise<DigestResponse> {
+  const params = new URLSearchParams();
+  setPeriod(params, period);
+  if (source && source !== 'all') params.set('source', source);
+  if (account) params.set('account', account);
+  if (includeInternal) params.set('includeInternal', '1');
+  if (includeManual) params.set('includeManual', '1');
+  const query = params.toString() ? `?${params.toString()}` : '';
+  return request<DigestResponse>(`/api/digest${query}`);
 }
 
 export function getTransactions(period: Period, limit: number, source?: string, account?: string, includeInternal?: boolean): Promise<{ month: string; items: Transaction[] }> {

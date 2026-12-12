@@ -10,6 +10,7 @@ import { OpenFinance } from './components/OpenFinance.tsx';
 import { Dashboard } from './components/Dashboard.tsx';
 import { ConsentBanner } from './components/ConsentBanner.tsx';
 import { WhatIf } from './components/WhatIf.tsx';
+import { Digest } from './components/Digest.tsx';
 import {
   acceptConsent,
   ask,
@@ -1097,6 +1098,16 @@ export default function App() {
                 </div>
               )}
             </section>
+
+            {month ? (
+              <Digest
+                month={month}
+                range={range}
+                source={source}
+                account={account || undefined}
+                includeInternal={includeInternal}
+              />
+            ) : null}
 
             {summary ? (
               <WhatIf

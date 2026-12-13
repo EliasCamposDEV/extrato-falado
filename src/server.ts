@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { openDb, countTransactions, countBySource, deleteImported, distinctAccounts, detectInternalTransfers, applyOverridesToTransactions, setOverrideCategory, upsertBudget, deleteBudget, markInternalTransfer, markRefund, sessionFilter, type Db } from './db.ts';
+import { openDb, countTransactions, countBySource, deleteImported, distinctAccounts, detectInternalTransfers, applyOverridesToTransactions, setOverrideCategory, upsertBudget, deleteBudget, listCategoryRules, upsertCategoryRule, deleteCategoryRule, applyAllCategoryRules, markInternalTransfer, markRefund, sessionFilter, type Db } from './db.ts';
 import { importExtrato, importPdf, importRows } from './ingest/import.ts';
 import { accountLabel, toParsedRows } from './ingest/openfinance.ts';
 import {
@@ -231,11 +231,11 @@ function rateAllowed(key: string, limit: number): boolean {
 /** Escrita que trata dados do titular so com consentimento registrado. */
 function needsConsent(method: string | undefined, pathname: string): boolean {
   if (method === 'POST') {
-    return ['/api/import', '/api/manual', '/api/recurring', '/api/budgets'].includes(pathname);
+    return ['/api/import', '/api/manual', '/api/recurring', '/api/category-rules', '/api/budgets'].includes(pathname);
   }
   if (pathname === '/api/budgets') return method === 'DELETE';
   return (method === 'PUT' || method === 'PATCH' || method === 'DELETE')
-    && /^\/api\/(manual|recurring)\/[^/]+$/.test(pathname);
+    && /^\/api\/(manual|recurring|category-rules)\/[^/]+$/.test(pathname);
 }
 
 // POST tambem serve leitura (consulta e PDFs de prova); o resto que nao e GET
@@ -1128,6 +1128,40 @@ export async function handler(req: IncomingMessage, res: ServerResponse): Promis
       return;
     }
 
+    // ---- Regras de categorizacao por palavra-chave ----
+    if (url.pathname === '/api/category-rules' && req.method === 'GET') {
+      return sendJson(res, 200, { items: listCategoryRules(db, scope) });
+    }
+    if (url.pathname === '/api/category-rules' && req.method === 'POST') {
+      const body = await readJson(req);
+      const keyword = typeof body.keyword === 'string' ? body.keyword.trim() : '';
+      const category = typeof body.category === 'string' ? body.category.trim() : '';
+      if (keyword.length < 2) throw new HttpError(400, 'palavra-chave deve ter ao menos 2 caracteres');
+      if (keyword.length > 60) throw new HttpError(400, 'palavra-chave longa demais (max 60)');
+      if (!category) throw new HttpError(400, 'category obrigatoria');
+      const rule = upsertCategoryRule(db, keyword, category, scope);
+      return sendJson(res, 201, rule);
+    }
+    const ruleMatch = url.pathname.match(/^\/api\/category-rules\/([^/]+)$/);
+    if (ruleMatch && (req.method === 'PUT' || req.method === 'PATCH')) {
+      const body = await readJson(req);
+      const id = decodeURIComponent(ruleMatch[1] ?? '');
+      const keyword = typeof body.keyword === 'string' ? body.keyword.trim() : '';
+      const category = typeof body.category === 'string' ? body.category.trim() : '';
+      if (keyword.length < 2 || keyword.length > 60) throw new HttpError(400, 'palavra-chave invalida (2 a 60 caracteres)');
+      if (!category) throw new HttpError(400, 'category obrigatoria');
+      if (!deleteCategoryRule(db, id, scope)) throw new HttpError(404, 'regra nao encontrada');
+      const rule = upsertCategoryRule(db, keyword, category, scope);
+      return sendJson(res, 200, rule);
+    }
+    if (ruleMatch && req.method === 'DELETE') {
+      const id = decodeURIComponent(ruleMatch[1] ?? '');
+      if (!deleteCategoryRule(db, id, scope)) throw new HttpError(404, 'regra nao encontrada');
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
     // ---- Perguntas salvas (reuso num clique; envio continua explicito em /api/ask) ----
     if (url.pathname === '/api/saved-questions' && req.method === 'GET') {
       return sendJson(res, 200, { items: listSavedQuestions(db, scope) });
@@ -1214,6 +1248,8 @@ export async function handler(req: IncomingMessage, res: ServerResponse): Promis
       if (result.read > 0 || result.reportedBalanceCents !== null) {
         db.exec("DELETE FROM transactions WHERE source = 'sample'");
       }
+      // Regras de palavra-chave do usuario valem para o extrato recem-importado.
+      applyAllCategoryRules(db, scope);
       const transfers = detectInternalTransfers(db, scope);
       const source = 'imported';
       // o recibo mostra o mes do arquivo importado, nao o mes corrente nem o de outro extrato

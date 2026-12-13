@@ -1187,6 +1187,39 @@ test('api: manual - recorrencia virtual aparece no mes', async () => {
   await del(`/api/recurring/${tmpl.body.id}`);
 });
 
+test('api: category rules - cria, reaplica transacoes, lista e exclui', async () => {
+  const imported = await post('/api/import', {
+    filename: 'regras.csv',
+    content: 'data;descricao;valor\n05/01/2027;LOJA QWERTY XYZ 999;-12,00',
+  });
+  assert.equal(imported.status, 200, JSON.stringify(imported.body));
+
+  const before = await call('/api/transactions?month=2027-01&limit=200');
+  assert.equal(before.status, 200, JSON.stringify(before.body));
+  const tx = before.body.items.find((t: any) => /qwerty/i.test(`${t.description} ${t.merchant}`));
+  assert.ok(tx, JSON.stringify(before.body.items));
+  assert.notEqual(tx.category, 'Lazer');
+
+  const rule = await post('/api/category-rules', { keyword: 'qwerty', category: 'Lazer' });
+  assert.equal(rule.status, 201, JSON.stringify(rule.body));
+
+  const after = await call('/api/transactions?month=2027-01&limit=200');
+  const updated = after.body.items.find((t: any) => t.id === tx.id);
+  assert.equal(updated.category, 'Lazer');
+
+  const listed = await call('/api/category-rules');
+  assert.equal(listed.status, 200);
+  assert.ok(listed.body.items.some((r: any) => r.id === rule.body.id && r.keyword === 'qwerty'));
+
+  const removed = await del(`/api/category-rules/${rule.body.id}`);
+  assert.equal(removed.status, 204);
+});
+
+test('api: category rules - palavra-chave curta e recusada', async () => {
+  const reply = await post('/api/category-rules', { keyword: 'a', category: 'Outros' });
+  assert.equal(reply.status, 400);
+});
+
 test('api: upcoming - sem templates retorna items vazio', async () => {
   const r = await call('/api/upcoming?month=2026-12&days=90');
   assert.equal(r.status, 200, JSON.stringify(r.body));

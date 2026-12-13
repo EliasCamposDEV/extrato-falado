@@ -195,6 +195,12 @@ export interface RecurringTemplate {
   active: boolean;
 }
 
+export interface CategoryRule {
+  id: string;
+  keyword: string;
+  category: string;
+}
+
 export interface ManualSummary {
   outCents: number;
   inCents: number;

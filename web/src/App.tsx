@@ -8,6 +8,7 @@ import { Transactions } from './components/Transactions.tsx';
 import { ManualEntries } from './components/ManualEntries.tsx';
 import { OpenFinance } from './components/OpenFinance.tsx';
 import { Recurring } from './components/Recurring.tsx';
+import { CategoryRules } from './components/CategoryRules.tsx';
 import { Dashboard } from './components/Dashboard.tsx';
 import { ConsentBanner } from './components/ConsentBanner.tsx';
 import { WhatIf } from './components/WhatIf.tsx';
@@ -1254,6 +1255,12 @@ export default function App() {
             />
             <Recurring
               key={`rec-${manualRevision}`}
+              categories={summary?.allCategories ?? []}
+              locked={!dataAllowed || readOnly}
+              onChanged={() => { setManualRevision((n) => n + 1); void reloadWith({}); }}
+            />
+            <CategoryRules
+              key={`rules-${manualRevision}`}
               categories={summary?.allCategories ?? []}
               locked={!dataAllowed || readOnly}
               onChanged={() => { setManualRevision((n) => n + 1); void reloadWith({}); }}

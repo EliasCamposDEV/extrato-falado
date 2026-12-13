@@ -11,6 +11,7 @@ import type {
   OpenFinanceSyncResult,
   Range,
   RecurringTemplate,
+  CategoryRule,
   SavedQuestion,
   DigestResponse,
   Transaction,
@@ -464,6 +465,27 @@ export function updateRecurringTemplate(id: string, payload: Partial<RecurringIn
 }
 export function deleteRecurringTemplate(id: string): Promise<void> {
   return request<void>(`/api/recurring/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export function getCategoryRules(): Promise<{ items: CategoryRule[] }> {
+  return request<{ items: CategoryRule[] }>('/api/category-rules');
+}
+export function createCategoryRule(payload: { keyword: string; category: string }): Promise<CategoryRule> {
+  return request<CategoryRule>('/api/category-rules', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+export function updateCategoryRule(id: string, payload: { keyword: string; category: string }): Promise<CategoryRule> {
+  return request<CategoryRule>(`/api/category-rules/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+export function deleteCategoryRule(id: string): Promise<void> {
+  return request<void>(`/api/category-rules/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
 // ---- Open Finance ----

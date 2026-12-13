@@ -132,6 +132,17 @@ export function openDb(file = ':memory:'): Db {
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`);
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS ux_category_rules_keyword ON category_rules (keyword, COALESCE(session_hash, \'\'))');
+  db.exec(`CREATE TABLE IF NOT EXISTS savings_goals (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    target_cents INTEGER NOT NULL,
+    saved_cents INTEGER NOT NULL DEFAULT 0,
+    deadline TEXT,
+    session_hash TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`);
+  db.exec('CREATE INDEX IF NOT EXISTS idx_savings_session ON savings_goals (session_hash)');
   // migracao: bancos antigos sem a coluna source
   const cols = db.prepare("PRAGMA table_info(transactions)").all() as { name: string }[];
   const names = new Set(cols.map((c) => c.name));
@@ -433,6 +444,62 @@ export function upsertBudget(db: Db, category: string, month: string, limitCents
 export function deleteBudget(db: Db, category: string, month: string, scope: Scope = {}): void {
   db.prepare('DELETE FROM budgets WHERE category = ? AND month = ? AND session_hash IS ?')
     .run(category, month, scope.sessionHash ?? null);
+}
+
+// ---- Metas de poupanca ----
+
+export interface SavingsGoal {
+  id: string;
+  name: string;
+  targetCents: number;
+  savedCents: number;
+  deadline: string | null;
+}
+
+export interface SavingsGoalInput {
+  name: string;
+  targetCents: number;
+  savedCents?: number;
+  deadline?: string | null;
+}
+
+export function listSavingsGoals(db: Db, scope: Scope = {}): SavingsGoal[] {
+  const filter = sessionFilter(scope);
+  return db.prepare(`SELECT id, name, target_cents AS targetCents, saved_cents AS savedCents, deadline
+      FROM savings_goals WHERE ${filter.sql} ORDER BY created_at ASC`)
+    .all(...filter.params) as unknown as SavingsGoal[];
+}
+
+export function createSavingsGoal(db: Db, input: SavingsGoalInput, scope: Scope = {}): SavingsGoal {
+  const id = randomUUID();
+  db.prepare(`INSERT INTO savings_goals (id, name, target_cents, saved_cents, deadline, session_hash)
+      VALUES (?, ?, ?, ?, ?, ?)`)
+    .run(id, input.name, input.targetCents, input.savedCents ?? 0, input.deadline ?? null, scope.sessionHash ?? null);
+  return { id, name: input.name, targetCents: input.targetCents, savedCents: input.savedCents ?? 0, deadline: input.deadline ?? null };
+}
+
+export function updateSavingsGoal(db: Db, id: string, input: Partial<SavingsGoalInput>, scope: Scope = {}): SavingsGoal | null {
+  const filter = sessionFilter(scope);
+  const current = db.prepare(`SELECT id, name, target_cents AS targetCents, saved_cents AS savedCents, deadline
+      FROM savings_goals WHERE id = ? AND ${filter.sql}`).get(id, ...filter.params) as unknown as SavingsGoal | undefined;
+  if (!current) return null;
+  const next: SavingsGoal = {
+    id,
+    name: input.name ?? current.name,
+    targetCents: input.targetCents ?? current.targetCents,
+    savedCents: input.savedCents ?? current.savedCents,
+    deadline: input.deadline === undefined ? current.deadline : input.deadline,
+  };
+  db.prepare(`UPDATE savings_goals SET name = ?, target_cents = ?, saved_cents = ?, deadline = ?, updated_at = datetime('now')
+      WHERE id = ? AND ${filter.sql}`)
+    .run(next.name, next.targetCents, next.savedCents, next.deadline, id, ...filter.params);
+  return next;
+}
+
+export function deleteSavingsGoal(db: Db, id: string, scope: Scope = {}): boolean {
+  const filter = sessionFilter(scope);
+  const res = db.prepare(`DELETE FROM savings_goals WHERE id = ? AND ${filter.sql}`).run(id, ...filter.params);
+  return Number(res.changes ?? 0) > 0;
 }
 
 // ---- Regras de categorizacao por palavra-chave ----

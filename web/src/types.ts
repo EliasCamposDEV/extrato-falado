@@ -201,6 +201,14 @@ export interface CategoryRule {
   category: string;
 }
 
+export interface SavingsGoal {
+  id: string;
+  name: string;
+  targetCents: number;
+  savedCents: number;
+  deadline: string | null;
+}
+
 export interface ManualSummary {
   outCents: number;
   inCents: number;

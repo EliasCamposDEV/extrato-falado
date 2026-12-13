@@ -12,6 +12,7 @@ import type {
   Range,
   RecurringTemplate,
   CategoryRule,
+  SavingsGoal,
   SavedQuestion,
   DigestResponse,
   Transaction,
@@ -493,6 +494,27 @@ export function updateCategoryRule(id: string, payload: { keyword: string; categ
 }
 export function deleteCategoryRule(id: string): Promise<void> {
   return request<void>(`/api/category-rules/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export function getSavingsGoals(): Promise<{ items: SavingsGoal[] }> {
+  return request<{ items: SavingsGoal[] }>('/api/savings-goals');
+}
+export function createSavingsGoal(payload: { name: string; targetCents: number; savedCents?: number; deadline?: string | null }): Promise<SavingsGoal> {
+  return request<SavingsGoal>('/api/savings-goals', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+export function updateSavingsGoal(id: string, payload: Partial<{ name: string; targetCents: number; savedCents: number; deadline: string | null }>): Promise<SavingsGoal> {
+  return request<SavingsGoal>(`/api/savings-goals/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+export function deleteSavingsGoal(id: string): Promise<void> {
+  return request<void>(`/api/savings-goals/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
 // ---- Open Finance ----

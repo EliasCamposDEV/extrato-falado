@@ -2053,3 +2053,37 @@ test('api: digest valida mes invalido', async () => {
   const r = await call('/api/digest?month=2026-13');
   assert.equal(r.status, 400);
 });
+
+test('api: metas de poupanca - cria, lista, atualiza e exclui', async () => {
+  const created = await post('/api/savings-goals', { name: 'Reserva', targetCents: 100000, savedCents: 25000, deadline: '2027-12-31' });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  assert.equal(created.body.name, 'Reserva');
+  assert.equal(created.body.targetCents, 100000);
+  assert.equal(created.body.savedCents, 25000);
+
+  const list = await call('/api/savings-goals');
+  assert.equal(list.status, 200);
+  assert.ok(list.body.items.some((g: any) => g.id === created.body.id));
+
+  const patched = await call(`/api/savings-goals/${created.body.id}`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ savedCents: 40000 }),
+  });
+  assert.equal(patched.status, 200, JSON.stringify(patched.body));
+  assert.equal(patched.body.savedCents, 40000);
+  assert.equal(patched.body.name, 'Reserva');
+
+  const removed = await del(`/api/savings-goals/${created.body.id}`);
+  assert.equal(removed.status, 204);
+
+  const after = await call('/api/savings-goals');
+  assert.ok(!after.body.items.some((g: any) => g.id === created.body.id));
+});
+
+test('api: metas de poupanca - valida entrada', async () => {
+  const bad = await post('/api/savings-goals', { name: '', targetCents: 1000 });
+  assert.equal(bad.status, 400);
+  const bad2 = await post('/api/savings-goals', { name: 'X', targetCents: -1 });
+  assert.equal(bad2.status, 400);
+});

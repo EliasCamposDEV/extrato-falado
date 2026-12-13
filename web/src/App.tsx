@@ -9,6 +9,7 @@ import { ManualEntries } from './components/ManualEntries.tsx';
 import { OpenFinance } from './components/OpenFinance.tsx';
 import { Recurring } from './components/Recurring.tsx';
 import { CategoryRules } from './components/CategoryRules.tsx';
+import { SavingsGoals } from './components/SavingsGoals.tsx';
 import { Dashboard } from './components/Dashboard.tsx';
 import { ConsentBanner } from './components/ConsentBanner.tsx';
 import { WhatIf } from './components/WhatIf.tsx';
@@ -1268,6 +1269,11 @@ export default function App() {
             <CategoryRules
               key={`rules-${manualRevision}`}
               categories={summary?.allCategories ?? []}
+              locked={!dataAllowed || readOnly}
+              onChanged={() => { setManualRevision((n) => n + 1); void reloadWith({}); }}
+            />
+            <SavingsGoals
+              key={`goals-${manualRevision}`}
               locked={!dataAllowed || readOnly}
               onChanged={() => { setManualRevision((n) => n + 1); void reloadWith({}); }}
             />

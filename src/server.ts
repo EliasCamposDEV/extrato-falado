@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { openDb, countTransactions, countBySource, deleteImported, distinctAccounts, detectInternalTransfers, applyOverridesToTransactions, setOverrideCategory, bulkSetCategory, upsertBudget, deleteBudget, listCategoryRules, upsertCategoryRule, deleteCategoryRule, applyAllCategoryRules, markInternalTransfer, markRefund, sessionFilter, type Db } from './db.ts';
+import { openDb, countTransactions, countBySource, deleteImported, distinctAccounts, detectInternalTransfers, applyOverridesToTransactions, setOverrideCategory, bulkSetCategory, upsertBudget, deleteBudget, listCategoryRules, upsertCategoryRule, deleteCategoryRule, applyAllCategoryRules, markInternalTransfer, markRefund, listSavingsGoals, createSavingsGoal, updateSavingsGoal, deleteSavingsGoal, sessionFilter, type Db } from './db.ts';
 import { importExtrato, importPdf, importRows } from './ingest/import.ts';
 import { accountLabel, toParsedRows } from './ingest/openfinance.ts';
 import {
@@ -231,11 +231,11 @@ function rateAllowed(key: string, limit: number): boolean {
 /** Escrita que trata dados do titular so com consentimento registrado. */
 function needsConsent(method: string | undefined, pathname: string): boolean {
   if (method === 'POST') {
-    return ['/api/import', '/api/manual', '/api/recurring', '/api/category-rules', '/api/transactions/bulk-category', '/api/budgets'].includes(pathname);
+    return ['/api/import', '/api/manual', '/api/recurring', '/api/category-rules', '/api/transactions/bulk-category', '/api/budgets', '/api/savings-goals'].includes(pathname);
   }
   if (pathname === '/api/budgets') return method === 'DELETE';
   return (method === 'PUT' || method === 'PATCH' || method === 'DELETE')
-    && /^\/api\/(manual|recurring|category-rules)\/[^/]+$/.test(pathname);
+    && /^\/api\/(manual|recurring|category-rules|savings-goals)\/[^/]+$/.test(pathname);
 }
 
 // POST tambem serve leitura (consulta e PDFs de prova); o resto que nao e GET
@@ -879,6 +879,66 @@ export async function handler(req: IncomingMessage, res: ServerResponse): Promis
       if (!category) throw new HttpError(400, 'categoria obrigatoria');
       deleteBudget(db, category, month, scope);
       return sendJson(res, 200, { ok: true });
+    }
+
+    // ---- Metas de poupanca ----
+    if (url.pathname === '/api/savings-goals' && req.method === 'GET') {
+      return sendJson(res, 200, { items: listSavingsGoals(db, scope) });
+    }
+    if (url.pathname === '/api/savings-goals' && req.method === 'POST') {
+      const body = await readJson(req);
+      const name = typeof body.name === 'string' ? body.name.trim() : '';
+      const targetCents = Number(body.targetCents);
+      const savedCents = body.savedCents == null ? 0 : Number(body.savedCents);
+      const deadline = typeof body.deadline === 'string' && body.deadline.trim() ? body.deadline.trim() : null;
+      if (!name) throw new HttpError(400, 'nome obrigatorio');
+      if (name.length > 80) throw new HttpError(400, 'nome muito longo (max 80)');
+      if (!Number.isFinite(targetCents) || targetCents <= 0) throw new HttpError(400, 'meta invalida');
+      if (!Number.isFinite(savedCents) || savedCents < 0) throw new HttpError(400, 'valor guardado invalido');
+      if (deadline && !/^\d{4}-\d{2}-\d{2}$/.test(deadline)) throw new HttpError(400, 'prazo invalido (use YYYY-MM-DD)');
+      const goal = createSavingsGoal(db, { name, targetCents: Math.round(targetCents), savedCents: Math.round(savedCents), deadline }, scope);
+      return sendJson(res, 201, goal);
+    }
+    const goalMatch = url.pathname.match(/^\/api\/savings-goals\/([^/]+)$/);
+    if (goalMatch && (req.method === 'PUT' || req.method === 'PATCH')) {
+      const id = decodeURIComponent(goalMatch[1] ?? '');
+      const body = await readJson(req);
+      const patch: { name?: string; targetCents?: number; savedCents?: number; deadline?: string | null } = {};
+      if (typeof body.name === 'string') {
+        const name = body.name.trim();
+        if (!name) throw new HttpError(400, 'nome obrigatorio');
+        if (name.length > 80) throw new HttpError(400, 'nome muito longo (max 80)');
+        patch.name = name;
+      }
+      if (body.targetCents !== undefined) {
+        const n = Number(body.targetCents);
+        if (!Number.isFinite(n) || n <= 0) throw new HttpError(400, 'meta invalida');
+        patch.targetCents = Math.round(n);
+      }
+      if (body.savedCents !== undefined) {
+        const n = Number(body.savedCents);
+        if (!Number.isFinite(n) || n < 0) throw new HttpError(400, 'valor guardado invalido');
+        patch.savedCents = Math.round(n);
+      }
+      if (body.deadline !== undefined) {
+        if (body.deadline === null || body.deadline === '') {
+          patch.deadline = null;
+        } else if (typeof body.deadline === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.deadline)) {
+          patch.deadline = body.deadline;
+        } else {
+          throw new HttpError(400, 'prazo invalido (use YYYY-MM-DD)');
+        }
+      }
+      const updated = updateSavingsGoal(db, id, patch, scope);
+      if (!updated) throw new HttpError(404, 'meta nao encontrada');
+      return sendJson(res, 200, updated);
+    }
+    if (goalMatch && req.method === 'DELETE') {
+      const id = decodeURIComponent(goalMatch[1] ?? '');
+      if (!deleteSavingsGoal(db, id, scope)) throw new HttpError(404, 'meta nao encontrada');
+      res.writeHead(204);
+      res.end();
+      return;
     }
 
     if (url.pathname === '/api/upcoming' && req.method === 'GET') {

@@ -1296,6 +1296,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse): Promis
       if (explicit.length > MAX_ACCOUNT_LENGTH) {
         throw new HttpError(400, `nome da conta longo demais (max ${MAX_ACCOUNT_LENGTH} caracteres)`);
       }
+      const dryRun = body.dryRun === true;
       // ordem: escolha da pessoa > assinatura do conteúdo/nome > 'principal'.
       // Sem isso, CSV de bancos diferentes virava tudo 'principal' e a
       // transferência interna (que exige contas diferentes) nunca era achada.
@@ -1313,10 +1314,18 @@ export async function handler(req: IncomingMessage, res: ServerResponse): Promis
       if (body.invoiceMonth && !invoiceMonth) {
         throw new HttpError(400, 'mês da fatura inválido (use YYYY-MM ou MM/AAAA)');
       }
-      const importOptions: { kind?: 'account' | 'card'; invoiceMonth?: string | null; redactPii: boolean } = { kind, invoiceMonth, redactPii: REDACT_PII || PUBLIC_DEMO };
+      const importOptions: { kind?: 'account' | 'card'; invoiceMonth?: string | null; redactPii: boolean; dryRun?: boolean } = { kind, invoiceMonth, redactPii: REDACT_PII || PUBLIC_DEMO, dryRun };
       const result = base64
         ? await importPdf(db, Buffer.from(base64, 'base64'), account, 'imported', importOptions)
         : importExtrato(db, content, account, 'imported', importOptions);
+
+      if (dryRun) {
+        return sendJson(res, 200, {
+          ...result,
+          dryRun: true,
+          willReplaceSample: (result.read > 0 || result.reportedBalanceCents !== null),
+        });
+      }
       // a partir de um arquivo reconhecido, deixa de usar dados ficticios. CSV
       // vazio ou binario aleatorio falham antes daqui e nao apagam a amostra.
       if (result.read > 0 || result.reportedBalanceCents !== null) {

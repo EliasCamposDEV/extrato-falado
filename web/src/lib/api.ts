@@ -356,11 +356,12 @@ export function importFile(
   account?: string,
   base64?: string,
   invoiceMonth?: string,
-): Promise<ImportResult> {
-  return request<ImportResult>('/api/import', {
+  dryRun?: boolean,
+): Promise<ImportResult & { dryRun?: boolean; willReplaceSample?: boolean }> {
+  return request<ImportResult & { dryRun?: boolean; willReplaceSample?: boolean }>('/api/import', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ filename, ...(base64 ? { base64 } : { content }), account, invoiceMonth }),
+    body: JSON.stringify({ filename, ...(base64 ? { base64 } : { content }), account, invoiceMonth, ...(dryRun ? { dryRun: true } : {}) }),
   });
 }
 

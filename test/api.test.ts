@@ -2087,3 +2087,24 @@ test('api: metas de poupanca - valida entrada', async () => {
   const bad2 = await post('/api/savings-goals', { name: 'X', targetCents: -1 });
   assert.equal(bad2.status, 400);
 });
+
+test('api: import dry-run nao grava lancamentos', async () => {
+  const before = await call('/api/health');
+  const r = await post('/api/import', {
+    filename: 'preview.csv',
+    content: 'data;descricao;valor\n05/03/2027;MERCADO TESTE DRYRUN;-42,00\n06/03/2027;SALARIO TESTE DRYRUN;1000,00',
+    dryRun: true,
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.dryRun, true);
+  assert.equal(r.body.read, 2);
+  assert.equal(r.body.inserted, 2);
+  assert.equal(r.body.month, '2027-03');
+
+  const after = await call('/api/health');
+  assert.equal(after.body.transactions, before.body.transactions, 'dry-run nao deve alterar contagem');
+
+  const tx = await call('/api/transactions?month=2027-03&limit=200');
+  const leaked = (tx.body.items ?? []).filter((t: any) => /DRYRUN/.test(String(t.description)));
+  assert.equal(leaked.length, 0, 'nenhum lancamento do dry-run deve persistir');
+});

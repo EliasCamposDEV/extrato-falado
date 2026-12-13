@@ -15,6 +15,7 @@ interface TransactionsProps {
   notice?: string | null;
   onLoadAll: () => void;
   onRecategorize: (id: string, category: string, applyAll: boolean) => Promise<void>;
+  onBulkRecategorize?: (ids: string[], category: string) => Promise<void>;
   onToggleInternalTransfer?: (id: string, value: boolean) => Promise<void>;
   onToggleRefund?: (id: string, value: boolean) => Promise<void>;
   onExplain?: (id: string) => Promise<string | null>;
@@ -28,7 +29,7 @@ function reaisToCents(value: string): number | null {
   return Number.isFinite(reais) ? Math.round(reais * 100) : null;
 }
 
-export function Transactions({ items, totalCount, allLoaded, loadingAll, periodLabel, categories, notice, onLoadAll, onRecategorize, onToggleInternalTransfer, onToggleRefund, onExplain, readOnly }: TransactionsProps) {
+export function Transactions({ items, totalCount, allLoaded, loadingAll, periodLabel, categories, notice, onLoadAll, onRecategorize, onBulkRecategorize, onToggleInternalTransfer, onToggleRefund, onExplain, readOnly }: TransactionsProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [menuId, setMenuId] = useState<string | null>(null);
@@ -37,6 +38,9 @@ export function Transactions({ items, totalCount, allLoaded, loadingAll, periodL
   const [filterCategory, setFilterCategory] = useState('');
   const [minReais, setMinReais] = useState('');
   const [maxReais, setMaxReais] = useState('');
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkCategory, setBulkCategory] = useState('');
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   // fecha o menu ao clicar fora ou pressionar Esc (acessibilidade por teclado)
   useEffect(() => {
@@ -63,6 +67,34 @@ export function Transactions({ items, totalCount, allLoaded, loadingAll, periodL
     setFilterCategory('');
     setMinReais('');
     setMaxReais('');
+  };
+
+  const selectable = filtered.filter((t) => t.id);
+  const allVisibleSelected = selectable.length > 0 && selectable.every((t) => selectedIds.has(t.id!));
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  };
+  const toggleSelectAllVisible = () => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) selectable.forEach((t) => next.delete(t.id!));
+      else selectable.forEach((t) => next.add(t.id!));
+      return next;
+    });
+  };
+  const applyBulk = async () => {
+    if (!onBulkRecategorize || !bulkCategory || selectedIds.size === 0) return;
+    setBulkBusy(true);
+    try {
+      await onBulkRecategorize([...selectedIds], bulkCategory);
+      setSelectedIds(new Set());
+    } finally {
+      setBulkBusy(false);
+    }
   };
 
   const handleSave = async (id: string, category: string, applyAll: boolean) => {
@@ -147,6 +179,25 @@ export function Transactions({ items, totalCount, allLoaded, loadingAll, periodL
         ) : null}
       </div>
 
+      {!readOnly && onBulkRecategorize ? (
+        <div className="transaction-bulk" role="group" aria-label="Editar categoria em massa">
+          <label className="bulk-select-all">
+            <input type="checkbox" checked={allVisibleSelected} onChange={toggleSelectAllVisible} />
+            Selecionar os {selectable.length} visíveis
+          </label>
+          <label className="field">
+            Nova categoria
+            <select value={bulkCategory} onChange={(e) => setBulkCategory(e.target.value)}>
+              <option value="">Escolha…</option>
+              {categories.map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </label>
+          <button type="button" onClick={() => void applyBulk()} disabled={bulkBusy || selectedIds.size === 0 || !bulkCategory}>
+            {bulkBusy ? 'Aplicando…' : `Aplicar a ${selectedIds.size} selecionado(s)`}
+          </button>
+        </div>
+      ) : null}
+
       {filtered.length === 0 ? (
         <p className="section-empty">
           {items.length === 0 ? `Nenhum lançamento neste ${periodLabel}.` : 'Nenhum lançamento com esses filtros.'}
@@ -162,7 +213,18 @@ export function Transactions({ items, totalCount, allLoaded, loadingAll, periodL
 
           {filtered.map((item, index) => (
             <div className="expense" key={item.id ?? `${item.postedAt}-${item.merchant}-${index}`}>
-              <span className="code">{dayMonth(item.postedAt)}</span>
+              <span className="code">
+                {!readOnly && item.id ? (
+                  <input
+                    type="checkbox"
+                    className="row-select"
+                    aria-label={`Selecionar lançamento ${item.merchant}`}
+                    checked={selectedIds.has(item.id)}
+                    onChange={() => toggleSelect(item.id!)}
+                  />
+                ) : null}
+                {dayMonth(item.postedAt)}
+              </span>
               <span className="expense-label">
                 {item.merchant}
                 <small>{item.description}</small>

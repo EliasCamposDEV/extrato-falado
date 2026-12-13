@@ -33,6 +33,7 @@ import {
   getUpcoming,
   importFile,
   recategorize,
+  bulkRecategorize,
   resetData,
   revokeConsent,
   saveQuestion,
@@ -1229,6 +1230,11 @@ export default function App() {
             onRecategorize={async (id, category, applyAll) => {
               const res = await recategorize(id, category, applyAll);
               setRecatMsg(applyAll ? `${res.changes} lançamento(s) reclassificado(s) para ${category}.` : `1 lançamento reclassificado para ${category}.`);
+              await loadMonth(month, { range });
+            }}
+            onBulkRecategorize={readOnly ? undefined : async (ids, category) => {
+              const res = await bulkRecategorize(ids, category);
+              setRecatMsg(`${res.changes} de ${res.requested} lançamento(s) reclassificado(s) para ${category}.`);
               await loadMonth(month, { range });
             }}
             onToggleInternalTransfer={async (id, value) => {

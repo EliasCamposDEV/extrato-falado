@@ -1220,6 +1220,35 @@ test('api: category rules - palavra-chave curta e recusada', async () => {
   assert.equal(reply.status, 400);
 });
 
+test('api: bulk-category - reclassifica varios lancamentos de uma vez', async () => {
+  const imported = await post('/api/import', {
+    filename: 'bulk.csv',
+    content: 'data;descricao;valor\n10/02/2027;MERCADINHO A;-5,00\n11/02/2027;MERCADINHO B;-7,00\n12/02/2027;OUTRO ESTAB;-9,00',
+  });
+  assert.equal(imported.status, 200, JSON.stringify(imported.body));
+
+  const list = await call('/api/transactions?month=2027-02&limit=200');
+  const ids = list.body.items
+    .filter((t: any) => /MERCADINHO/.test(t.description))
+    .map((t: any) => t.id);
+  assert.equal(ids.length, 2);
+
+  const reply = await post('/api/transactions/bulk-category', { ids, category: 'Supermercado' });
+  assert.equal(reply.status, 200, JSON.stringify(reply.body));
+  assert.equal(reply.body.changes, 2);
+
+  const after = await call('/api/transactions?month=2027-02&limit=200');
+  const updated = after.body.items.filter((t: any) => ids.includes(t.id));
+  assert.ok(updated.every((t: any) => t.category === 'Supermercado'));
+  const untouched = after.body.items.find((t: any) => /OUTRO/.test(t.description));
+  assert.notEqual(untouched.category, 'Supermercado');
+});
+
+test('api: bulk-category - exige ids', async () => {
+  const reply = await post('/api/transactions/bulk-category', { ids: [], category: 'Outros' });
+  assert.equal(reply.status, 400);
+});
+
 test('api: upcoming - sem templates retorna items vazio', async () => {
   const r = await call('/api/upcoming?month=2026-12&days=90');
   assert.equal(r.status, 200, JSON.stringify(r.body));

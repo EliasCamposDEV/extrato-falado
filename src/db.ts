@@ -405,6 +405,17 @@ export function applyOverridesToTransactions(db: Db, merchant: string, category:
     .run(category, merchant, ...filter.params);
   return Number(res.changes ?? 0);
 }
+
+/** Reclassifica varias transacoes de uma vez, sempre dentro do escopo da sessao. */
+export function bulkSetCategory(db: Db, ids: string[], category: string, scope: Scope = {}): number {
+  if (ids.length === 0) return 0;
+  const filter = sessionFilter(scope);
+  const placeholders = ids.map(() => '?').join(',');
+  const res = db.prepare(`UPDATE transactions SET category = ?, category_source = 'manual'
+      WHERE id IN (${placeholders}) AND ${filter.sql}`)
+    .run(category, ...ids, ...filter.params);
+  return Number(res.changes ?? 0);
+}
 export function listBudgets(db: Db, month: string, scope: Scope = {}): { category: string; limitCents: number }[] {
   // session_hash IS ? compara NULL com NULL sem tratar o uso local como demo
   return db.prepare('SELECT category, limit_cents AS limitCents FROM budgets WHERE month = ? AND session_hash IS ?')

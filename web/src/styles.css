@@ -2573,3 +2573,9 @@ code {
 .chip-remove:hover:not(:disabled) { color: var(--cover); }
 .chip-remove:disabled { cursor: not-allowed; }
 .saved-questions-error { color: var(--cover); font-size: 11.5px; margin: 6px 0 0; }
+
+/* edicao em massa de categoria */
+.transaction-bulk { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 10px 0 16px; }
+.transaction-bulk .bulk-select-all { display: flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 9px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--sage-deep); }
+.transaction-bulk .field { display: grid; gap: 4px; }
+.row-select { margin-right: 6px; vertical-align: middle; }

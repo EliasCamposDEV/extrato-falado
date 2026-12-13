@@ -311,6 +311,13 @@ export function recategorize(id: string, category: string, applyAll: boolean): P
     body: JSON.stringify({ category, applyAll }),
   });
 }
+export function bulkRecategorize(ids: string[], category: string): Promise<{ ok: boolean; category: string; requested: number; changes: number }> {
+  return request('/api/transactions/bulk-category', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ ids, category }),
+  });
+}
 export function getAnomalies(period: Period, source?: string, account?: string, includeInternal?: boolean): Promise<AnomalyResponse> {
   const params = new URLSearchParams();
   setPeriod(params, period);

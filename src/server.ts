@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { openDb, countTransactions, countBySource, deleteImported, distinctAccounts, detectInternalTransfers, applyOverridesToTransactions, setOverrideCategory, upsertBudget, deleteBudget, listCategoryRules, upsertCategoryRule, deleteCategoryRule, applyAllCategoryRules, markInternalTransfer, markRefund, sessionFilter, type Db } from './db.ts';
+import { openDb, countTransactions, countBySource, deleteImported, distinctAccounts, detectInternalTransfers, applyOverridesToTransactions, setOverrideCategory, bulkSetCategory, upsertBudget, deleteBudget, listCategoryRules, upsertCategoryRule, deleteCategoryRule, applyAllCategoryRules, markInternalTransfer, markRefund, sessionFilter, type Db } from './db.ts';
 import { importExtrato, importPdf, importRows } from './ingest/import.ts';
 import { accountLabel, toParsedRows } from './ingest/openfinance.ts';
 import {
@@ -231,7 +231,7 @@ function rateAllowed(key: string, limit: number): boolean {
 /** Escrita que trata dados do titular so com consentimento registrado. */
 function needsConsent(method: string | undefined, pathname: string): boolean {
   if (method === 'POST') {
-    return ['/api/import', '/api/manual', '/api/recurring', '/api/category-rules', '/api/budgets'].includes(pathname);
+    return ['/api/import', '/api/manual', '/api/recurring', '/api/category-rules', '/api/transactions/bulk-category', '/api/budgets'].includes(pathname);
   }
   if (pathname === '/api/budgets') return method === 'DELETE';
   return (method === 'PUT' || method === 'PATCH' || method === 'DELETE')
@@ -996,6 +996,20 @@ export async function handler(req: IncomingMessage, res: ServerResponse): Promis
           .run(category, id, ...session.params);
         return sendJson(res, 200, { ok: true, id, category, applyAll, changes: Number(upd.changes ?? 0) });
       }
+    }
+
+    // ---- Edicao em massa de categoria ----
+    if (url.pathname === '/api/transactions/bulk-category' && req.method === 'POST') {
+      const body = await readJson(req);
+      const category = typeof body.category === 'string' ? body.category.trim() : '';
+      if (!category) throw new HttpError(400, 'category obrigatoria');
+      if (category.length > 60) throw new HttpError(400, 'categoria muito longa');
+      const rawIds = Array.isArray(body.ids) ? body.ids : [];
+      const ids = [...new Set(rawIds.filter((v): v is string => typeof v === 'string' && v.length > 0 && v.length < 200))];
+      if (ids.length === 0) throw new HttpError(400, 'informe ao menos um id');
+      if (ids.length > 1000) throw new HttpError(400, 'no maximo 1000 lancamentos por vez');
+      const changed = bulkSetCategory(db, ids, category, scope);
+      return sendJson(res, 200, { ok: true, category, requested: ids.length, changes: changed });
     }
 
     // ---- Lançamentos manuais (isolados do extrato) ----

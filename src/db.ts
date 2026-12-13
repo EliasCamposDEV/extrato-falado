@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { randomUUID } from 'node:crypto';
 import type { Scope } from './privacy.ts';
 
 export type Db = DatabaseSync;
@@ -122,6 +123,15 @@ export function openDb(file = ':memory:'): Db {
     session_hash TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`);
+  db.exec(`CREATE TABLE IF NOT EXISTS category_rules (
+    id TEXT PRIMARY KEY,
+    keyword TEXT NOT NULL,
+    category TEXT NOT NULL,
+    session_hash TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`);
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS ux_category_rules_keyword ON category_rules (keyword, COALESCE(session_hash, \'\'))');
   // migracao: bancos antigos sem a coluna source
   const cols = db.prepare("PRAGMA table_info(transactions)").all() as { name: string }[];
   const names = new Set(cols.map((c) => c.name));
@@ -412,5 +422,70 @@ export function upsertBudget(db: Db, category: string, month: string, limitCents
 export function deleteBudget(db: Db, category: string, month: string, scope: Scope = {}): void {
   db.prepare('DELETE FROM budgets WHERE category = ? AND month = ? AND session_hash IS ?')
     .run(category, month, scope.sessionHash ?? null);
+}
+
+// ---- Regras de categorizacao por palavra-chave ----
+
+export interface CategoryRule {
+  id: string;
+  keyword: string;
+  category: string;
+}
+
+export function listCategoryRules(db: Db, scope: Scope = {}): CategoryRule[] {
+  const filter = sessionFilter(scope);
+  return db.prepare(`SELECT id, keyword, category FROM category_rules WHERE ${filter.sql} ORDER BY keyword COLLATE NOCASE`)
+    .all(...filter.params) as unknown as CategoryRule[];
+}
+
+/** Cria ou atualiza a regra da palavra-chave e reaplica sobre as transacoes. */
+export function upsertCategoryRule(db: Db, keyword: string, category: string, scope: Scope = {}): CategoryRule {
+  const normalized = keyword.trim().toLowerCase();
+  const sessionHash = scope.sessionHash ?? null;
+  const existing = db.prepare('SELECT id FROM category_rules WHERE keyword = ? AND session_hash IS ?')
+    .get(normalized, sessionHash) as { id: string } | undefined;
+  const id = existing?.id ?? randomUUID();
+  if (existing) {
+    db.prepare('UPDATE category_rules SET category = ?, updated_at = datetime(\'now\') WHERE id = ?')
+      .run(category, id);
+  } else {
+    db.prepare('INSERT INTO category_rules (id, keyword, category, session_hash) VALUES (?, ?, ?, ?)')
+      .run(id, normalized, category, sessionHash);
+  }
+  applyCategoryRuleToTransactions(db, normalized, category, scope);
+  return { id, keyword: normalized, category };
+}
+
+export function deleteCategoryRule(db: Db, id: string, scope: Scope = {}): boolean {
+  const filter = sessionFilter(scope);
+  const res = db.prepare(`DELETE FROM category_rules WHERE id = ? AND ${filter.sql}`).run(id, ...filter.params);
+  return Number(res.changes ?? 0) > 0;
+}
+
+/** Reaplica todas as regras (usado apos importar um extrato novo). */
+export function applyAllCategoryRules(db: Db, scope: Scope = {}): number {
+  let changed = 0;
+  for (const rule of listCategoryRules(db, scope)) {
+    changed += applyCategoryRuleToTransactions(db, rule.keyword, rule.category, scope);
+  }
+  return changed;
+}
+
+/**
+ * Marca como 'manual': a decisao veio da pessoa, e uma reclassificacao por
+ * estabelecimento nao deve desfazer a regra. So toca em transacoes ainda automaticas.
+ */
+export function applyCategoryRuleToTransactions(db: Db, keyword: string, category: string, scope: Scope = {}): number {
+  const filter = sessionFilter(scope);
+  const like = `%${escapeLike(keyword.toLowerCase())}%`;
+  const res = db.prepare(`UPDATE transactions SET category = ?, category_source = 'manual'
+      WHERE (lower(merchant) LIKE ? ESCAPE '\\' OR lower(description) LIKE ? ESCAPE '\\')
+      AND category_source <> 'manual' AND ${filter.sql}`)
+    .run(category, like, like, ...filter.params);
+  return Number(res.changes ?? 0);
+}
+
+function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 

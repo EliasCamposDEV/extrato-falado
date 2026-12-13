@@ -117,6 +117,7 @@ export interface SessionData {
   consent: Consent | null;
   manualEntries: unknown[];
   recurringTemplates: unknown[];
+  categoryRules: unknown[];
   budgets: unknown[];
   /** conexoes de Open Finance da sessao, sem o id do item no agregador */
   openFinanceItems: unknown[];
@@ -130,6 +131,10 @@ export function sessionData(db: Db, sessionHash: string): SessionData {
     .all(sessionHash) as unknown[];
   const recurringTemplates = db.prepare('SELECT * FROM recurring_templates WHERE session_hash = ? ORDER BY created_at DESC')
     .all(sessionHash) as unknown[];
+  const categoryRules = existingTables(db, ['category_rules']).length === 0
+    ? []
+    : db.prepare('SELECT * FROM category_rules WHERE session_hash = ? ORDER BY keyword COLLATE NOCASE')
+      .all(sessionHash) as unknown[];
   const budgets = db.prepare('SELECT * FROM budgets WHERE session_hash = ? ORDER BY month DESC, category')
     .all(sessionHash) as unknown[];
   // Portabilidade sem o external_id: o id do agregador e credencial de acesso.
@@ -145,13 +150,13 @@ export function sessionData(db: Db, sessionHash: string): SessionData {
           category_source, source, is_internal_transfer, invoice_month, installment_no,
           installment_total, is_refund, transfer_manual
         FROM transactions WHERE session_hash = ? ORDER BY posted_at DESC, id DESC`).all(sessionHash) as unknown[];
-  return { consent: currentConsent(db, sessionHash), manualEntries, recurringTemplates, budgets, openFinanceItems, transactions };
+  return { consent: currentConsent(db, sessionHash), manualEntries, recurringTemplates, categoryRules, budgets, openFinanceItems, transactions };
 }
 
 /** Exclusao (art. 18, VI) de todos os dados associados a sessao. */
 export function deleteSessionData(db: Db, sessionHash: string): Record<string, number> {
   const removed: Record<string, number> = {};
-  for (const table of existingTables(db, ['manual_entries', 'recurring_templates', 'budgets', 'consents', 'of_items', 'transactions'])) {
+  for (const table of existingTables(db, ['manual_entries', 'recurring_templates', 'category_rules', 'budgets', 'consents', 'of_items', 'transactions'])) {
     const res = db.prepare(`DELETE FROM ${table} WHERE session_hash = ?`).run(sessionHash);
     removed[table] = Number(res.changes ?? 0);
   }
@@ -164,7 +169,7 @@ export function deleteExpiredSessionData(db: Db, days = 30): number {
   // senao a comparacao de texto erra na mesma data ("T" > " ").
   const cutoff = new Date(Date.now() - days * 86400000).toISOString();
   let total = 0;
-  for (const table of existingTables(db, ['manual_entries', 'recurring_templates', 'budgets', 'consents', 'of_items', 'transactions'])) {
+  for (const table of existingTables(db, ['manual_entries', 'recurring_templates', 'category_rules', 'budgets', 'consents', 'of_items', 'transactions'])) {
     const res = db.prepare(`DELETE FROM ${table} WHERE session_hash IS NOT NULL AND session_hash <> '' AND created_at < ?`).run(cutoff);
     total += Number(res.changes ?? 0);
   }
@@ -174,7 +179,7 @@ export function deleteExpiredSessionData(db: Db, days = 30): number {
 /** Usado por /api/reset no modo "all": limita o escopo a esta instalacao. */
 export function clearAllUserData(db: Db): Record<string, number> {
   const removed: Record<string, number> = {};
-  for (const table of existingTables(db, ['transactions', 'account_balances', 'manual_entries', 'recurring_templates', 'budgets', 'category_overrides', 'consents', 'of_items'])) {
+  for (const table of existingTables(db, ['transactions', 'account_balances', 'manual_entries', 'recurring_templates', 'category_rules', 'budgets', 'category_overrides', 'consents', 'of_items'])) {
     const res = db.prepare(`DELETE FROM ${table}`).run();
     removed[table] = Number(res.changes ?? 0);
   }

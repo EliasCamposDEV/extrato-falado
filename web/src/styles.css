@@ -2608,3 +2608,16 @@ code {
 .invoice-categories .bar > span { display: block; height: 100%; background: var(--sage-deep); }
 .invoice-categories .amount { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .invoice-items li { grid-template-columns: 64px minmax(0, 1fr) 100px auto; }
+
+/* --- Transferencias entre contas --- */
+.transfers { margin-top: 16px; }
+.transfer-list { list-style: none; padding: 0; margin: 10px 0 0; border-top: 1px solid var(--rule); }
+.transfer-list li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 10px; align-items: baseline; padding: 8px 0; border-bottom: 1px dotted var(--rule); font-size: 13px; }
+.transfer-list li.detected { opacity: 0.7; }
+.transfer-list .amount { font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 500; }
+.transfer-list .desc { color: var(--ink); overflow-wrap: anywhere; }
+.transfer-list .status { font-family: var(--mono); font-size: 8.5px; letter-spacing: 0.06em; color: var(--sage-deep); text-transform: uppercase; }
+.transfer-list .ops { display: flex; gap: 6px; }
+.transfer-list .ops button { font-family: var(--mono); font-size: 8.5px; letter-spacing: 0.06em; background: transparent; border: 1px solid var(--rule); color: var(--ink); padding: 4px 8px; cursor: pointer; }
+.transfer-list .ops button:hover { border-color: var(--sage-deep); }
+.transfer-list .ops button:disabled { opacity: 0.5; cursor: default; }

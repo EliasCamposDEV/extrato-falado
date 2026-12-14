@@ -15,6 +15,7 @@ import type {
   SavingsGoal,
   InvoiceItem,
   InvoiceDetail,
+  TransferCandidate,
   SavedQuestion,
   DigestResponse,
   Transaction,
@@ -534,6 +535,10 @@ export function getInvoiceDetail(month: string, source?: string, account?: strin
   if (account) params.set('account', account);
   const qs = params.toString();
   return request<InvoiceDetail>(`/api/invoices/${encodeURIComponent(month)}${qs ? `?${qs}` : ''}`);
+}
+
+export function getTransferCandidates(): Promise<{ items: TransferCandidate[] }> {
+  return request<{ items: TransferCandidate[] }>('/api/transfers/candidates');
 }
 
 // ---- Open Finance ----

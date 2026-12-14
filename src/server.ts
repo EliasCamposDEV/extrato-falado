@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { openDb, countTransactions, countBySource, deleteImported, distinctAccounts, detectInternalTransfers, applyOverridesToTransactions, setOverrideCategory, bulkSetCategory, upsertBudget, deleteBudget, listCategoryRules, upsertCategoryRule, deleteCategoryRule, applyAllCategoryRules, markInternalTransfer, markRefund, listSavingsGoals, createSavingsGoal, updateSavingsGoal, deleteSavingsGoal, sessionFilter, type Db } from './db.ts';
+import { openDb, countTransactions, countBySource, deleteImported, distinctAccounts, detectInternalTransfers, applyOverridesToTransactions, setOverrideCategory, bulkSetCategory, upsertBudget, deleteBudget, listCategoryRules, upsertCategoryRule, deleteCategoryRule, applyAllCategoryRules, markInternalTransfer, markRefund, transferCandidates, listSavingsGoals, createSavingsGoal, updateSavingsGoal, deleteSavingsGoal, sessionFilter, type Db } from './db.ts';
 import { importExtrato, importPdf, importRows } from './ingest/import.ts';
 import { accountLabel, toParsedRows } from './ingest/openfinance.ts';
 import {
@@ -821,6 +821,10 @@ export async function handler(req: IncomingMessage, res: ServerResponse): Promis
       return sendJson(res, 200, {
         items: invoices(db, source && source !== 'all' ? source : undefined, account ?? undefined, scope),
       });
+    }
+
+    if (url.pathname === '/api/transfers/candidates' && req.method === 'GET') {
+      return sendJson(res, 200, { items: transferCandidates(db, scope) });
     }
 
     const invoiceDetailMatch = url.pathname.match(/^\/api\/invoices\/([^/]+)$/);

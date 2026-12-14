@@ -349,3 +349,17 @@ export interface InvoiceDetail {
   previous: { month: string; totalCents: number } | null;
   deltaPct: number | null;
 }
+
+export interface TransferCandidate {
+  outId: string;
+  inId: string;
+  amountCents: number;
+  outDate: string;
+  inDate: string;
+  outAccount: string;
+  inAccount: string;
+  outDescription: string;
+  inDescription: string;
+  detected: boolean;
+  reason: 'descricao' | 'data';
+}

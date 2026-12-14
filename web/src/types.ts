@@ -320,3 +320,32 @@ export interface ImportResult {
   invoiceMonth?: string | null;
   installments?: number;
 }
+
+export interface InvoiceItem {
+  month: string;
+  count: number;
+  totalCents: number;
+  installments: number;
+}
+
+export interface InvoiceDetailTransaction {
+  id: string;
+  postedAt: string;
+  description: string;
+  merchant: string;
+  category: string;
+  amountCents: number;
+  installmentNo: number | null;
+  installmentTotal: number | null;
+}
+
+export interface InvoiceDetail {
+  month: string;
+  count: number;
+  totalCents: number;
+  installments: number;
+  categories: { label: string; totalCents: number; count: number }[];
+  transactions: InvoiceDetailTransaction[];
+  previous: { month: string; totalCents: number } | null;
+  deltaPct: number | null;
+}

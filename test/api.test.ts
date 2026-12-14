@@ -2108,3 +2108,33 @@ test('api: import dry-run nao grava lancamentos', async () => {
   const leaked = (tx.body.items ?? []).filter((t: any) => /DRYRUN/.test(String(t.description)));
   assert.equal(leaked.length, 0, 'nenhum lancamento do dry-run deve persistir');
 });
+
+// --- detalhe da fatura ---
+
+test('api: detalhe da fatura traz categorias, parcelas e comparacao com a anterior', async () => {
+  const sep = await post('/api/import', {
+    filename: 'fatura-setembro.csv',
+    content: 'data;descricao;valor\n05/08/2026;MERCADO DO MES;-100,00',
+    account: 'cartao-teste',
+    kind: 'card',
+    invoiceMonth: '2026-09',
+  });
+  assert.equal(sep.status, 200, JSON.stringify(sep.body));
+
+  const detail = await call('/api/invoices/2026-10?account=cartao-teste');
+  assert.equal(detail.status, 200, JSON.stringify(detail.body));
+  assert.equal(detail.body.month, '2026-10');
+  assert.equal(detail.body.totalCents, 15000);
+  assert.equal(detail.body.count, 2);
+  assert.equal(detail.body.installments, 1);
+  assert.equal(detail.body.transactions.length, 2);
+  assert.ok(detail.body.categories.length >= 1);
+  assert.deepEqual(detail.body.previous, { month: '2026-09', totalCents: 10000 });
+  assert.equal(detail.body.deltaPct, 50);
+
+  const missing = await call('/api/invoices/2026-11?account=cartao-teste');
+  assert.equal(missing.status, 404);
+
+  const bad = await call('/api/invoices/31-31');
+  assert.equal(bad.status, 400);
+});

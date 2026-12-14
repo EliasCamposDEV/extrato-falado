@@ -10,6 +10,7 @@ import { OpenFinance } from './components/OpenFinance.tsx';
 import { Recurring } from './components/Recurring.tsx';
 import { CategoryRules } from './components/CategoryRules.tsx';
 import { SavingsGoals } from './components/SavingsGoals.tsx';
+import { Invoices } from './components/Invoices.tsx';
 import { Dashboard } from './components/Dashboard.tsx';
 import { ConsentBanner } from './components/ConsentBanner.tsx';
 import { WhatIf } from './components/WhatIf.tsx';
@@ -1118,6 +1119,14 @@ export default function App() {
                   </button>
                 </div>
               )}
+            </section>
+
+            <section className="invoices-section" aria-label="Faturas do cartão">
+              <Invoices
+                source={source !== 'all' ? source : undefined}
+                account={account || undefined}
+                refreshKey={summary?.totalTransactions ?? 0}
+              />
             </section>
 
             {month ? (

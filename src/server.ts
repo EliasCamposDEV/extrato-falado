@@ -54,6 +54,7 @@ import {
   budgetsForPeriod,
   comparePeriods,
   digest,
+  invoiceDetail,
   invoices,
   previousPeriod,
   summary,
@@ -820,6 +821,18 @@ export async function handler(req: IncomingMessage, res: ServerResponse): Promis
       return sendJson(res, 200, {
         items: invoices(db, source && source !== 'all' ? source : undefined, account ?? undefined, scope),
       });
+    }
+
+    const invoiceDetailMatch = url.pathname.match(/^\/api\/invoices\/([^/]+)$/);
+    if (invoiceDetailMatch && req.method === 'GET') {
+      const raw = decodeURIComponent(invoiceDetailMatch[1] ?? '');
+      const month = normalizeInvoiceMonth(raw);
+      if (!month) throw new HttpError(400, 'mes da fatura invalido (use YYYY-MM)');
+      const source = url.searchParams.get('source') ?? undefined;
+      const account = url.searchParams.get('account') ?? undefined;
+      const detail = invoiceDetail(db, month, source && source !== 'all' ? source : undefined, account ?? undefined, scope);
+      if (!detail) throw new HttpError(404, 'fatura nao encontrada');
+      return sendJson(res, 200, detail);
     }
 
     if (url.pathname === '/api/compare' && req.method === 'GET') {

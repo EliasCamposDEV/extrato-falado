@@ -13,6 +13,8 @@ import type {
   RecurringTemplate,
   CategoryRule,
   SavingsGoal,
+  InvoiceItem,
+  InvoiceDetail,
   SavedQuestion,
   DigestResponse,
   Transaction,
@@ -516,6 +518,22 @@ export function updateSavingsGoal(id: string, payload: Partial<{ name: string; t
 }
 export function deleteSavingsGoal(id: string): Promise<void> {
   return request<void>(`/api/savings-goals/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export function getInvoices(source?: string, account?: string): Promise<{ items: InvoiceItem[] }> {
+  const params = new URLSearchParams();
+  if (source) params.set('source', source);
+  if (account) params.set('account', account);
+  const qs = params.toString();
+  return request<{ items: InvoiceItem[] }>(`/api/invoices${qs ? `?${qs}` : ''}`);
+}
+
+export function getInvoiceDetail(month: string, source?: string, account?: string): Promise<InvoiceDetail> {
+  const params = new URLSearchParams();
+  if (source) params.set('source', source);
+  if (account) params.set('account', account);
+  const qs = params.toString();
+  return request<InvoiceDetail>(`/api/invoices/${encodeURIComponent(month)}${qs ? `?${qs}` : ''}`);
 }
 
 // ---- Open Finance ----

@@ -321,6 +321,121 @@ export function invoices(db: Db, source?: string, account?: string, scope: Priva
   }));
 }
 
+export interface InvoiceDetailTransaction {
+  id: string;
+  postedAt: string;
+  description: string;
+  merchant: string;
+  category: string;
+  amountCents: number;
+  installmentNo: number | null;
+  installmentTotal: number | null;
+}
+
+export interface InvoiceDetail {
+  month: string;
+  count: number;
+  totalCents: number;
+  installments: number;
+  categories: { label: string; totalCents: number; count: number }[];
+  transactions: InvoiceDetailTransaction[];
+  previous: { month: string; totalCents: number } | null;
+  /** variacao percentual contra a fatura anterior; null quando nao ha base */
+  deltaPct: number | null;
+}
+
+/**
+ * Visao de uma fatura: o que caiu nela, por categoria, e como compara com a anterior.
+ * A fatura nao coincide com o mes da compra, entao as consultas usam invoice_month.
+ */
+export function invoiceDetail(
+  db: Db,
+  month: string,
+  source?: string,
+  account?: string,
+  scope: PrivacyScope = {},
+): InvoiceDetail | null {
+  const session = sessionFilter(scope);
+  const baseClauses = ['invoice_month = ?', session.sql];
+  const baseParams: (string | number)[] = [month, ...session.params];
+  if (source && source !== 'all') { baseClauses.push('source = ?'); baseParams.push(source); }
+  if (account) { baseClauses.push('account = ?'); baseParams.push(account); }
+  const where = baseClauses.join(' AND ');
+
+  const totals = db
+    .prepare(
+      `SELECT COUNT(*) AS n,
+              COALESCE(ABS(SUM(CASE WHEN amount_cents < 0 THEN amount_cents END)), 0) AS total_cents,
+              COALESCE(SUM(CASE WHEN installment_no IS NOT NULL THEN 1 ELSE 0 END), 0) AS installments
+       FROM transactions WHERE ${where}`,
+    )
+    .get(...baseParams) as { n: number; total_cents: number; installments: number };
+  if (Number(totals.n) === 0) return null;
+
+  const categories = db
+    .prepare(
+      `SELECT category AS label, ABS(SUM(amount_cents)) AS total_cents, COUNT(*) AS n
+       FROM transactions WHERE ${where} AND amount_cents < 0
+       GROUP BY category ORDER BY total_cents DESC`,
+    )
+    .all(...baseParams) as { label: string; total_cents: number; n: number }[];
+
+  const rows = db
+    .prepare(
+      `SELECT id, posted_at, description, merchant, category, amount_cents, installment_no, installment_total
+       FROM transactions WHERE ${where}
+       ORDER BY posted_at ASC, description ASC LIMIT 500`,
+    )
+    .all(...baseParams) as {
+      id: string; posted_at: string; description: string; merchant: string; category: string;
+      amount_cents: number; installment_no: number | null; installment_total: number | null;
+    }[];
+
+  // fatura anterior com movimento, nas mesmas condicoes (fonte/conta/sessao)
+  const prevClauses = ['invoice_month IS NOT NULL', 'invoice_month < ?', session.sql];
+  const prevParams: (string | number)[] = [month, ...session.params];
+  if (source && source !== 'all') { prevClauses.push('source = ?'); prevParams.push(source); }
+  if (account) { prevClauses.push('account = ?'); prevParams.push(account); }
+  const prevMonth = db
+    .prepare(`SELECT MAX(invoice_month) AS m FROM transactions WHERE ${prevClauses.join(' AND ')}`)
+    .get(...prevParams) as { m: string | null };
+  let previous: InvoiceDetail['previous'] = null;
+  if (prevMonth.m) {
+    const prevTotals = db
+      .prepare(
+        `SELECT COALESCE(ABS(SUM(CASE WHEN amount_cents < 0 THEN amount_cents END)), 0) AS total_cents
+         FROM transactions WHERE ${prevClauses.join(' AND ')} AND invoice_month = ?`,
+      )
+      .get(...prevParams, prevMonth.m) as { total_cents: number };
+    previous = { month: prevMonth.m, totalCents: Number(prevTotals.total_cents) };
+  }
+
+  const totalCents = Number(totals.total_cents);
+  const deltaPct = previous && previous.totalCents > 0
+    ? Math.round(((totalCents - previous.totalCents) / previous.totalCents) * 1000) / 10
+    : null;
+
+  return {
+    month,
+    count: Number(totals.n),
+    totalCents,
+    installments: Number(totals.installments),
+    categories: categories.map((row) => ({ label: row.label, totalCents: Number(row.total_cents), count: Number(row.n) })),
+    transactions: rows.map((row) => ({
+      id: row.id,
+      postedAt: row.posted_at,
+      description: row.description,
+      merchant: row.merchant,
+      category: row.category,
+      amountCents: Number(row.amount_cents),
+      installmentNo: row.installment_no,
+      installmentTotal: row.installment_total,
+    })),
+    previous,
+    deltaPct,
+  };
+}
+
 /** Gasto atipico: lancamento muito acima da mediana historica da categoria. */
 export interface AnomalyItem {
   id: string;

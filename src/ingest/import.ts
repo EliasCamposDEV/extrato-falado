@@ -21,6 +21,8 @@ export interface ImportOptions {
   invoiceMonth?: string | null;
   /** demo publica: mascara CPF/e-mail/telefone/numeros longos nas descricoes */
   redactPii?: boolean;
+  /** previa: calcula o resultado sem gravar nada no banco */
+  dryRun?: boolean;
 }
 
 export interface ImportResult {
@@ -73,7 +75,7 @@ export function importExtrato(
   // fatura de cartao: o mes da fatura atravessa o mes da compra, entao ele vem
   // do vencimento declarado no arquivo (ou da escolha da pessoa), nao de posted_at
   const invoiceMonth = resolveInvoiceMonth(text, parsed, options);
-  return persist(db, parsed, account, importSource, format, reportedBalanceCents, null, invoiceMonth, options.redactPii);
+  return persist(db, parsed, account, importSource, format, reportedBalanceCents, null, invoiceMonth, options.redactPii, undefined, options.dryRun);
 }
 
 function latestYear(parsed: ParsedRow[]): number {
@@ -148,7 +150,7 @@ export async function importPdf(
   const invoiceMonth = resolveInvoiceMonth(doc.text, doc.rows, options);
 
   return {
-    ...persist(db, doc.rows, resolved, importSource, 'pdf', doc.saldoFinalCents, doc.saldoAnteriorCents, invoiceMonth, options.redactPii),
+    ...persist(db, doc.rows, resolved, importSource, 'pdf', doc.saldoFinalCents, doc.saldoAnteriorCents, invoiceMonth, options.redactPii, undefined, options.dryRun),
     via: doc.via,
     ocrCorrections: doc.corrections,
     ocrSkipped: doc.ocrSkipped,
@@ -166,6 +168,7 @@ function persist(
   invoiceMonth: string | null = null,
   redactPii = false,
   sessionHash?: string,
+  dryRun = false,
 ): ImportResult {
   const scope = sessionHash ? { sessionHash } : {};
   // duas compras iguais no mesmo dia geram o mesmo id: a segunda ganha um sufixo.
@@ -206,8 +209,24 @@ function persist(
     };
   });
 
-  const { inserted, duplicates } = insertTransactions(db, rows, scope);
   const computedSumCents = rows.reduce((acc, r) => acc + r.amountCents, 0);
+
+  let inserted: number;
+  let duplicates: number;
+  if (dryRun) {
+    // Previa: conta duplicatas por id ja existente, sem gravar nada.
+    const existing = new Set<string>();
+    const stmt = db.prepare('SELECT 1 FROM transactions WHERE id = ? LIMIT 1');
+    for (const row of rows) {
+      if (stmt.get(row.id)) existing.add(row.id);
+    }
+    duplicates = existing.size;
+    inserted = rows.length - duplicates;
+  } else {
+    const res = insertTransactions(db, rows, scope);
+    inserted = res.inserted;
+    duplicates = res.duplicates;
+  }
 
   const previous = getAccountBalance(db, account);
   let balanceOk: boolean | null = null;
@@ -228,11 +247,13 @@ function persist(
     } else {
       balanceMessage = 'saldo informado registrado (sem saldo anterior para conferir)';
     }
-    setAccountBalance(db, account, reportedBalanceCents, new Date().toISOString().slice(0, 10));
+    if (!dryRun) {
+      setAccountBalance(db, account, reportedBalanceCents, new Date().toISOString().slice(0, 10));
+    }
   }
 
-  const transfers = detectInternalTransfers(db, scope);
-  const crossAccountDuplicates = countCrossAccountDuplicates(db, scope);
+  const transfers = dryRun ? 0 : detectInternalTransfers(db, scope);
+  const crossAccountDuplicates = dryRun ? 0 : countCrossAccountDuplicates(db, scope);
 
   const month = parsed.reduce((latest, row) => (row.postedAt > latest ? row.postedAt : latest), '').slice(0, 7);
 

@@ -134,6 +134,7 @@ export default function App() {
   const [draft, setDraft] = useState('');
   const [proofOpen, setProofOpen] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [importMode, setImportMode] = useState<'import' | 'preview'>('import');
   const [importState, setImportState] = useState<ImportState>(null);
   const [exportingProof, setExportingProof] = useState(false);
   const [source, setSource] = useState<Source>('all');
@@ -718,9 +719,10 @@ export default function App() {
       // fatura: mês digitado vale para todos os arquivos desta leva. Vazio =
       // detectar pelo próprio arquivo (vencimento/"fatura de ...").
       const chosenInvoice = importInvoice || undefined;
+      const dryRun = importMode === 'preview';
       const imported = isPdf
-        ? await importFile(file.name, '', chosenAccount, await readBase64(file), chosenInvoice)
-        : await importFile(file.name, await readTextFile(file), chosenAccount, undefined, chosenInvoice);
+        ? await importFile(file.name, '', chosenAccount, await readBase64(file), chosenInvoice, dryRun)
+        : await importFile(file.name, await readTextFile(file), chosenAccount, undefined, chosenInvoice, dryRun);
 
       // saldo declarado = extrato reconhecido, so que sem movimento no periodo
       if (imported.read === 0 && imported.reportedBalanceCents == null) {
@@ -732,6 +734,9 @@ export default function App() {
       }
 
       setImportState({ kind: 'ok', result: imported });
+      if (dryRun) {
+        return;
+      }
       setSource('imported');
       const base = await getSummary(undefined, 'imported', account || undefined, includeInternal);
       setMonths(base.months);
@@ -745,6 +750,7 @@ export default function App() {
       setImportState({ kind: 'error', message: messageOf(importError) });
     } finally {
       setImporting(false);
+      setImportMode('import');
     }
   };
 
@@ -795,15 +801,26 @@ export default function App() {
             {readOnly ? (
               <span className="cover-note" role="note">Demo · manuais abertos</span>
             ) : (
-              <button
-                type="button"
-                className="import"
-                onClick={() => fileRef.current?.click()}
-                disabled={importing || !dataAllowed}
-                title={dataAllowed ? undefined : 'Aceite o aviso de privacidade para importar'}
-              >
-                {importing ? 'Lendo…' : 'Importar extrato'}
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="import"
+                  onClick={() => { setImportMode('preview'); fileRef.current?.click(); }}
+                  disabled={importing || !dataAllowed}
+                  title={dataAllowed ? 'Mostra o que seria importado, sem gravar' : 'Aceite o aviso de privacidade para importar'}
+                >
+                  {importing && importMode === 'preview' ? 'Lendo...' : 'Prévia do arquivo'}
+                </button>
+                <button
+                  type="button"
+                  className="import"
+                  onClick={() => { setImportMode('import'); fileRef.current?.click(); }}
+                  disabled={importing || !dataAllowed}
+                  title={dataAllowed ? undefined : 'Aceite o aviso de privacidade para importar'}
+                >
+                  {importing && importMode !== 'preview' ? 'Lendo...' : 'Importar extrato'}
+                </button>
+              </>
             )}
           </nav>
         </div>

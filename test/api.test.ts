@@ -2138,3 +2138,56 @@ test('api: detalhe da fatura traz categorias, parcelas e comparacao com a anteri
   const bad = await call('/api/invoices/31-31');
   assert.equal(bad.status, 400);
 });
+
+// --- revisao assistida de transferencias ---
+
+test('api: sugestoes de transferencia entre contas podem ser confirmadas e descartadas', async () => {
+  const a = await post('/api/import', {
+    filename: 'conta-a.csv',
+    content: 'data;descricao;valor\n10/10/2026;PADARIA DO ZE;-300,00',
+    account: 'conta-a-teste',
+  });
+  assert.equal(a.status, 200, JSON.stringify(a.body));
+  const b = await post('/api/import', {
+    filename: 'conta-b.csv',
+    content: 'data;descricao;valor\n10/10/2026;ACADEMIA FORCA;300,00',
+    account: 'conta-b-teste',
+  });
+  assert.equal(b.status, 200, JSON.stringify(b.body));
+
+  const list = await call('/api/transfers/candidates');
+  assert.equal(list.status, 200, JSON.stringify(list.body));
+  const pair = list.body.items.find((c: any) => c.amountCents === 30000 && c.outAccount === 'conta-a-teste' && c.inAccount === 'conta-b-teste');
+  assert.ok(pair, 'par deveria aparecer nas sugestoes');
+  assert.equal(pair.reason, 'data');
+  assert.equal(pair.detected, false);
+
+  await call(`/api/transactions/${encodeURIComponent(pair.outId)}`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ internalTransfer: true }),
+  });
+  await call(`/api/transactions/${encodeURIComponent(pair.inId)}`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ internalTransfer: true }),
+  });
+  const afterConfirm = await call('/api/transfers/candidates');
+  const confirmed = afterConfirm.body.items.find((c: any) => c.outId === pair.outId);
+  assert.ok(confirmed);
+  assert.equal(confirmed.detected, true);
+
+  await call(`/api/transactions/${encodeURIComponent(pair.outId)}`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ internalTransfer: false }),
+  });
+  await call(`/api/transactions/${encodeURIComponent(pair.inId)}`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ internalTransfer: false }),
+  });
+  const afterDismiss = await call('/api/transfers/candidates');
+  const gone = afterDismiss.body.items.find((c: any) => c.outId === pair.outId);
+  assert.equal(gone, undefined, 'par descartado nao deve voltar');
+});

@@ -392,6 +392,83 @@ export function markInternalTransfer(db: Db, id: string, value: boolean, scope: 
   return true;
 }
 
+export interface TransferCandidate {
+  outId: string;
+  inId: string;
+  amountCents: number;
+  outDate: string;
+  inDate: string;
+  outAccount: string;
+  inAccount: string;
+  outDescription: string;
+  inDescription: string;
+  /** as duas pontas ja estao marcadas como transferencia interna */
+  detected: boolean;
+  /** por que o par foi sugerido */
+  reason: 'descricao' | 'data';
+}
+
+/**
+ * Pares que parecem transferencia entre contas proprias, para revisao assistida.
+ * Mais tolerante que detectInternalTransfers: aceita valor igual e ate 5 dias de
+ * diferenca mesmo com descricoes diferentes. Ignora o que a pessoa ja descartou.
+ */
+export function transferCandidates(db: Db, scope: Scope = {}, limit = 100): TransferCandidate[] {
+  const filter = sessionFilter(scope);
+  const rows = db
+    .prepare(
+      `SELECT id, account, posted_at, amount_cents, merchant, description, is_internal_transfer, transfer_manual
+       FROM transactions WHERE ${filter.sql} AND transfer_manual <> -1
+       ORDER BY posted_at DESC`,
+    )
+    .all(...filter.params) as {
+      id: string; account: string; posted_at: string; amount_cents: number; merchant: string;
+      description: string; is_internal_transfer: number; transfer_manual: number;
+    }[];
+  const byAmount = new Map<number, typeof rows>();
+  for (const row of rows) {
+    const key = Math.abs(Number(row.amount_cents));
+    if (key === 0) continue;
+    if (!byAmount.has(key)) byAmount.set(key, []);
+    byAmount.get(key)!.push(row);
+  }
+  const used = new Set<string>();
+  const candidates: TransferCandidate[] = [];
+  for (const group of byAmount.values()) {
+    for (let i = 0; i < group.length && candidates.length < limit; i++) {
+      for (let j = i + 1; j < group.length && candidates.length < limit; j++) {
+        const a = group[i]!;
+        const b = group[j]!;
+        if (a.account === b.account) continue;
+        if (Math.sign(a.amount_cents) === Math.sign(b.amount_cents)) continue;
+        if (used.has(a.id) || used.has(b.id)) continue;
+        const days = Math.abs(new Date(a.posted_at).getTime() - new Date(b.posted_at).getTime()) / 86400000;
+        if (days > 5) continue;
+        const ma = a.merchant.toLowerCase().replace(/^enviado\s+/, '');
+        const mb = b.merchant.toLowerCase().replace(/^enviado\s+/, '');
+        const related = ma.length > 0 && mb.length > 0 && (ma === mb || ma.includes(mb) || mb.includes(ma));
+        const out = a.amount_cents < 0 ? a : b;
+        const inc = a.amount_cents < 0 ? b : a;
+        candidates.push({
+          outId: out.id,
+          inId: inc.id,
+          amountCents: Math.abs(Number(a.amount_cents)),
+          outDate: out.posted_at,
+          inDate: inc.posted_at,
+          outAccount: out.account,
+          inAccount: inc.account,
+          outDescription: out.merchant || out.description,
+          inDescription: inc.merchant || inc.description,
+          detected: a.is_internal_transfer === 1 && b.is_internal_transfer === 1,
+          reason: related ? 'descricao' : 'data',
+        });
+        used.add(a.id);
+        used.add(b.id);
+      }
+    }
+  }
+  return candidates.sort((x, y) => (x.outDate < y.outDate ? 1 : -1));
+}
 /** Marca um crédito como estorno: sai do total de receitas. */
 export function markRefund(db: Db, id: string, value: boolean, scope: Scope = {}): boolean {
   const filter = sessionFilter(scope);

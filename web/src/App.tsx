@@ -11,6 +11,7 @@ import { Recurring } from './components/Recurring.tsx';
 import { CategoryRules } from './components/CategoryRules.tsx';
 import { SavingsGoals } from './components/SavingsGoals.tsx';
 import { Invoices } from './components/Invoices.tsx';
+import { Transfers } from './components/Transfers.tsx';
 import { Dashboard } from './components/Dashboard.tsx';
 import { ConsentBanner } from './components/ConsentBanner.tsx';
 import { WhatIf } from './components/WhatIf.tsx';
@@ -1125,6 +1126,10 @@ export default function App() {
               <Invoices
                 source={source !== 'all' ? source : undefined}
                 account={account || undefined}
+                refreshKey={summary?.totalTransactions ?? 0}
+              />
+              <Transfers
+                locked={!dataAllowed || readOnly}
                 refreshKey={summary?.totalTransactions ?? 0}
               />
             </section>
